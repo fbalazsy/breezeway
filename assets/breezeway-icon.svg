@@ -1,20 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <rect width="64" height="64" rx="14" fill="#1a1b26"/>
-  <!-- Architectural suspension/arch breezeway bridge -->
-  <!-- Roadway / passage deck -->
-  <path d="M8 42H56" stroke="#c0caf5" stroke-width="3.5" stroke-linecap="round"/>
-  <!-- Main graceful arch beneath/across deck -->
-  <path d="M16 42C16 29 23.2 21 32 21C40.8 21 48 29 48 42" stroke="#7aa2f7" stroke-width="3.2" stroke-linecap="round"/>
-  <!-- Twin architectural towers / pylons -->
-  <path d="M16 17V47" stroke="#c0caf5" stroke-width="3.5" stroke-linecap="round"/>
-  <path d="M48 17V47" stroke="#c0caf5" stroke-width="3.5" stroke-linecap="round"/>
-  <!-- Outer suspension cables -->
-  <path d="M8 38L16 21" stroke="#7aa2f7" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/>
-  <path d="M56 38L48 21" stroke="#7aa2f7" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/>
-  <!-- Vertical hanger rods -->
-  <path d="M24 25.5V42" stroke="#7aa2f7" stroke-width="2" stroke-linecap="round" opacity="0.75"/>
-  <path d="M32 21.5V42" stroke="#7aa2f7" stroke-width="2" stroke-linecap="round" opacity="0.75"/>
-  <path d="M40 25.5V42" stroke="#7aa2f7" stroke-width="2" stroke-linecap="round" opacity="0.75"/>
-  <!-- Subtle flow dot at crown -->
-  <circle cx="32" cy="14" r="2.6" fill="#9ece6a"/>
+  <!-- Golden Gate suspension bridge silhouette -->
+  <!-- Roadway deck -->
+  <path d="M6 44H58" stroke="#c0caf5" stroke-width="3.6" stroke-linecap="round"/>
+  <!-- Twin suspension towers -->
+  <path d="M18 13V52" stroke="#c0caf5" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M46 13V52" stroke="#c0caf5" stroke-width="3.8" stroke-linecap="round"/>
+  <!-- Main catenary suspension cable + outer approach cables -->
+  <path d="M7 37Q13.5 31 18 16Q32 48 46 16Q50.5 31 57 37" stroke="#f7768e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Vertical suspender cables -->
+  <path d="M25 28V44M32 32V44M39 28V44" stroke="#7aa2f7" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
 </svg>
