@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.fbalazsy.breezeway",
   "name": "Breezeway",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "František Balázsy",
   "license": "MIT",
   "description": "Live phone and Linux peer continuity stats (battery, RTT latency, transport) and one-click controls for Breezeway in the Omarchy bar.",

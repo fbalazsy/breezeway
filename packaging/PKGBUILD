@@ -1,6 +1,6 @@
 # Maintainer: František Balázsy <fbalazsy@users.noreply.github.com>
 pkgname=breezeway
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Vanilla-native continuity & bidirectional agent bridge between Omarchy desktops and Omamobile phones"
 arch=('x86_64' 'aarch64')

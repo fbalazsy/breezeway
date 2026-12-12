@@ -1,5 +1,6 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use breezeway::ble::{classify_rssi, decode_beacon, encode_beacon};
 use breezeway::config::BreezewayConfig;
 use breezeway::peers::{parse_adb_devices_output, parse_tailscale_status_json, resolve_peer_target};
 use breezeway::protocol::{Activity, ClipboardEntry, DeviceInfo};
@@ -203,4 +204,44 @@ fn tailscale_status_parsing_and_security_helpers() {
     assert_eq!(adb_peers[0].hostname, "Pong");
     assert_eq!(resolve_peer_target("pong", &adb_peers), "adb:71846c09");
     assert_eq!(resolve_peer_target("usb", &adb_peers), "adb:71846c09");
+}
+
+#[test]
+fn ble_beacon_roundtrip_tamper_rejection_and_proximity() {
+    let info = DeviceInfo {
+        id: "morpheus".into(),
+        name: "morpheus".into(),
+        role: breezeway::protocol::DeviceRole::Laptop,
+        battery_percent: Some(92),
+        charging: Some(true),
+        signal_percent: None,
+        capabilities: vec!["hotspot".into(), "mirror".into()],
+        activity: Some(Activity {
+            id: "a1".into(),
+            origin: "morpheus".into(),
+            app_id: "firefox".into(),
+            title: "Docs".into(),
+            uri: "https://omarchy.org".into(),
+        }),
+    };
+    let mut raw = encode_beacon(&info, 42);
+    let dec = decode_beacon(&raw).expect("valid 12B beacon");
+    assert_eq!(dec.version, 1);
+    assert_eq!(dec.role, breezeway::protocol::DeviceRole::Laptop);
+    assert_eq!(dec.battery_percent, Some(92));
+    assert!(dec.charging);
+    assert!(dec.hotspot_ready);
+    assert!(dec.has_activity);
+    assert!(dec.mirror_ready);
+    assert_eq!(dec.clip_seq, 42);
+    assert_eq!(dec.node_tag_hex.len(), 12);
+
+    // Corrupted checksum MUST be rejected
+    raw[11] ^= 0xFF;
+    assert!(decode_beacon(&raw).is_none());
+
+    assert_eq!(classify_rssi(Some(-48)), "desk");
+    assert_eq!(classify_rssi(Some(-65)), "room");
+    assert_eq!(classify_rssi(Some(-84)), "far");
+    assert_eq!(classify_rssi(None), "unknown");
 }

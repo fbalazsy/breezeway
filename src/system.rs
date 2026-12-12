@@ -179,6 +179,9 @@ pub fn detect_capabilities(cfg: &BreezewayConfig) -> Vec<String> {
     if cfg.camera && command_exists("pw-cli") {
         caps.push("camera".into());
     }
+    if command_exists("bluetoothctl") {
+        caps.push("ble-proximity".into());
+    }
     if is_android_userspace() || command_exists("hyprctl") {
         caps.push("agent-control".into());
     }

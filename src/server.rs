@@ -29,6 +29,7 @@ pub struct BreezewayState {
     pub last_clip_sha256: Option<String>,
     pub last_clip_origin: Option<String>,
     pub last_clip_at: Option<Instant>,
+    pub clip_seq: u8,
     pub activity: Option<Activity>,
     pub camera_active: bool,
     clip_cache: HashMap<String, CachedClipboard>,
@@ -204,6 +205,7 @@ pub fn dispatch_request(
             st.last_clip_sha256 = Some(entry.sha256);
             st.last_clip_origin = Some(entry.origin);
             st.last_clip_at = Some(Instant::now());
+            st.clip_seq = st.clip_seq.wrapping_add(1);
             VarlinkResponse::ok(json!({ "accepted": true, "reason": Value::Null }))
         }
         "org.breezeway.Peer.FetchClipboard" => {

@@ -1,5 +1,6 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use breezeway::ble;
 use breezeway::config::{default_socket_path, BreezewayConfig};
 use breezeway::peers::{discover_all_peers, resolve_peer_target, PeerTransport};
 use breezeway::protocol::{Activity, ClipboardEntry, DeviceInfo};
@@ -39,8 +40,10 @@ Usage:
   breezeway input <peer> <tap|swipe|text|key> ...
                                        Send touch/key/text input to <peer>
   breezeway exec <peer> <command>      Execute a command on <peer> (bidirectional agent control)
-  breezeway mirror <peer> [on|off]     Toggle omamobile-mirror on <peer> & launch viewer
-  breezeway hotspot <peer> <on|off>    Toggle NetworkManager hotspot on <peer>
+  breezeway mirror <peer> [on|off]     Mirror screen (scrcpy for USB/Wi-Fi, SSH-tunneled wayvnc for Linux)
+  breezeway hotspot <peer> <on|off> [--join]
+                                       Toggle NetworkManager hotspot on <peer> (and auto-join)
+  breezeway ble <status|scan [secs]>   BlueZ BLE proximity beacon status & nearby RSSI scan
   breezeway camera <peer> <on|off>     Toggle PipeWire camera stream on <peer>
   breezeway bench <peer> [N]           Measure live Varlink RPC latency (default 5 rounds)
   breezeway stdio [--once]             Bridge stdin/stdout to local Varlink socket"
@@ -687,7 +690,12 @@ fn cmd_mirror(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<
     Ok(())
 }
 
-fn cmd_hotspot(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<(), String> {
+fn cmd_hotspot(
+    cfg: &BreezewayConfig,
+    peer_query: &str,
+    enabled: bool,
+    auto_join: bool,
+) -> Result<(), String> {
     let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
     let resp = call_peer(
@@ -699,11 +707,99 @@ fn cmd_hotspot(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result
     if let Some(err) = resp.error {
         return Err(format!("SetHotspot failed: {err}"));
     }
+    let ssid = resp
+        .parameters
+        .as_ref()
+        .and_then(|v| v.get("ssid"))
+        .and_then(Value::as_str)
+        .map(String::from);
     println!(
-        "Hotspot {} on {peer_query}",
-        if enabled { "enabled" } else { "disabled" }
+        "Hotspot {} on {peer_query}{}",
+        if enabled { "enabled" } else { "disabled" },
+        ssid.as_deref()
+            .map(|s| format!(" (SSID: {s})"))
+            .unwrap_or_default()
     );
+    if enabled && auto_join {
+        if let Some(s) = ssid {
+            if system::command_exists("nmcli") {
+                let _ = Command::new("nmcli")
+                    .args(["device", "wifi", "connect", &s])
+                    .status();
+            }
+        }
+    }
     Ok(())
+}
+
+fn cmd_ble(cfg: &BreezewayConfig, args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str).unwrap_or("status") {
+        "status" => {
+            let adapter = ble::query_adapter();
+            let info = system::read_device_info(cfg, None);
+            let raw = ble::encode_beacon(&info, 0);
+            let decoded = ble::decode_beacon(&raw).expect("valid beacon");
+            println!(
+                "Adapter:      {} ({}, powered={})",
+                if adapter.available {
+                    &adapter.address
+                } else {
+                    "unavailable"
+                },
+                adapter.alias,
+                adapter.powered
+            );
+            println!("Service UUID: {}", ble::BREEZEWAY_BLE_SERVICE_UUID);
+            println!("Beacon (12B): {}", ble::beacon_to_hex(&raw));
+            println!(
+                "Fields:       v{} role={} bat={:?} charging={} hotspot={} mirror={} tag={}",
+                decoded.version,
+                decoded.role,
+                decoded.battery_percent,
+                decoded.charging,
+                decoded.hotspot_ready,
+                decoded.mirror_ready,
+                decoded.node_tag_hex
+            );
+            Ok(())
+        }
+        "scan" => {
+            let secs = args
+                .get(1)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(4);
+            let devs = ble::scan_nearby(secs)?;
+            println!(
+                "{:<19} {:<24} {:<8} {:<8} {}",
+                "ADDRESS", "NAME", "RSSI", "ZONE", "FLAGS"
+            );
+            for d in devs {
+                let rssi_s = d
+                    .rssi
+                    .map(|r| format!("{r}dBm"))
+                    .unwrap_or_else(|| "-".into());
+                let mut flags = Vec::new();
+                if d.is_breezeway {
+                    flags.push("breezeway");
+                }
+                if d.connected {
+                    flags.push("connected");
+                } else if d.paired {
+                    flags.push("paired");
+                }
+                println!(
+                    "{:<19} {:<24} {:<8} {:<8} {}",
+                    d.address,
+                    d.name,
+                    rssi_s,
+                    d.proximity,
+                    flags.join(",")
+                );
+            }
+            Ok(())
+        }
+        other => Err(format!("usage: breezeway ble <status|scan [secs]> (got {other})")),
+    }
 }
 
 fn cmd_camera(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<(), String> {
@@ -966,7 +1062,7 @@ fn main() {
         }
         "hotspot" => {
             if args.len() < 3 {
-                Err("usage: breezeway hotspot <peer> <on|off>".into())
+                Err("usage: breezeway hotspot <peer> <on|off> [--join]".into())
             } else {
                 let enabled = match args[2].as_str() {
                     "on" => true,
@@ -976,9 +1072,11 @@ fn main() {
                         std::process::exit(2);
                     }
                 };
-                cmd_hotspot(&cfg, &args[1], enabled)
+                let join = args.iter().any(|a| a == "--join");
+                cmd_hotspot(&cfg, &args[1], enabled, join)
             }
         }
+        "ble" => cmd_ble(&cfg, &args[1..]),
         "camera" => {
             if args.len() < 3 {
                 Err("usage: breezeway camera <peer> <on|off>".into())

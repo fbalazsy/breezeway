@@ -1,6 +1,6 @@
 [package]
 name = "breezeway"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Vanilla-native continuity between Omarchy desktops and Omamobile phones"
 license = "MIT"
