@@ -175,8 +175,9 @@ Panel {
     iconComponent: Component { Item {} }
 
     BridgeIcon {
-      anchors.centerIn: parent
-      size: Style.bar.iconSize > 0 ? Style.bar.iconSize : Style.space(root.iconSize)
+      x: Math.round((button.width - width) / 2)
+      y: Math.round((button.height - height) / 2)
+      size: Style.bar.iconSize > 0 ? Math.round(Style.bar.iconSize * 0.92) : Style.space(root.iconSize)
       iconColor: root.barIconColor
       activeDotColor: root.accent
       active: root.hasConnectedPeer

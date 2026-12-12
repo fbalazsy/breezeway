@@ -1,7 +1,7 @@
 import QtQuick
 
-// Minimalist architectural breezeway icon: two structures/devices connected by
-// a covered passage with an open breeze line flowing through the corridor.
+// Minimalist architectural breezeway icon: optically centered (5.5..18.5),
+// sleek stroke weight matching Omarchy's native bar icons.
 Canvas {
   id: canvas
   property real size: 16
@@ -27,37 +27,34 @@ Canvas {
     ctx.lineJoin = "round"
     ctx.strokeStyle = iconColor
 
-    // 1. Covered breezeway roof spanning both structures
-    ctx.lineWidth = Math.max(1.8, 2.2 * s)
+    // 1. Covered breezeway roof (y = 5.5, exact symmetry with bottom y = 18.5 -> center 12.0)
+    ctx.lineWidth = Math.max(1.25, 1.45 * s)
     ctx.beginPath()
-    ctx.moveTo(2.0 * s, 6.0 * s)
-    ctx.lineTo(22.0 * s, 6.0 * s)
+    ctx.moveTo(3.0 * s, 5.5 * s)
+    ctx.lineTo(21.0 * s, 5.5 * s)
     ctx.stroke()
 
-    // 2. Left structure (desktop) & right structure (phone) framing the open passage
-    ctx.lineWidth = Math.max(1.7, 2.0 * s)
+    // 2. Left & right sleek architectural pillars framing the open corridor
+    ctx.lineWidth = Math.max(1.2, 1.35 * s)
     ctx.beginPath()
-    // Left wall + inner column
-    ctx.moveTo(3.5 * s, 6.0 * s)
-    ctx.lineTo(3.5 * s, 19.0 * s)
-    ctx.lineTo(7.5 * s, 19.0 * s)
-    ctx.lineTo(7.5 * s, 6.0 * s)
-    // Right inner column + outer wall
-    ctx.moveTo(16.5 * s, 6.0 * s)
-    ctx.lineTo(16.5 * s, 19.0 * s)
-    ctx.lineTo(20.5 * s, 19.0 * s)
-    ctx.lineTo(20.5 * s, 6.0 * s)
+    ctx.moveTo(4.5 * s, 5.5 * s)
+    ctx.lineTo(4.5 * s, 18.5 * s)
+    ctx.lineTo(7.8 * s, 18.5 * s)
+    ctx.lineTo(7.8 * s, 5.5 * s)
+
+    ctx.moveTo(16.2 * s, 5.5 * s)
+    ctx.lineTo(16.2 * s, 18.5 * s)
+    ctx.lineTo(19.5 * s, 18.5 * s)
+    ctx.lineTo(19.5 * s, 5.5 * s)
     ctx.stroke()
 
-    // 3. Airy breeze strokes flowing through the covered passage
-    ctx.lineWidth = Math.max(1.3, 1.6 * s)
+    // 3. Delicate breeze waves flowing through the open passage
+    ctx.lineWidth = Math.max(1.0, 1.15 * s)
     ctx.beginPath()
-    // Upper breeze wave with soft curl
-    ctx.moveTo(9.2 * s, 11.2 * s)
-    ctx.bezierCurveTo(11.0 * s, 9.8 * s, 13.0 * s, 12.4 * s, 14.8 * s, 11.0 * s)
-    // Lower breeze wave
-    ctx.moveTo(9.2 * s, 15.2 * s)
-    ctx.bezierCurveTo(11.0 * s, 13.8 * s, 13.0 * s, 16.4 * s, 14.8 * s, 15.0 * s)
+    ctx.moveTo(9.8 * s, 10.6 * s)
+    ctx.bezierCurveTo(11.2 * s, 9.5 * s, 12.8 * s, 11.7 * s, 14.2 * s, 10.6 * s)
+    ctx.moveTo(9.8 * s, 14.4 * s)
+    ctx.bezierCurveTo(11.2 * s, 13.3 * s, 12.8 * s, 15.5 * s, 14.2 * s, 14.4 * s)
     ctx.stroke()
   }
 }
