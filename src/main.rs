@@ -591,7 +591,13 @@ fn cmd_mirror(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<
         if !system::command_exists("scrcpy") {
             return Err("scrcpy not found in PATH (install with: sudo pacman -S scrcpy)".into());
         }
-        let mut cmd = Command::new("scrcpy");
+        let mut cmd = if system::command_exists("setsid") {
+            let mut c = Command::new("setsid");
+            c.args(["-f", "scrcpy"]);
+            c
+        } else {
+            Command::new("scrcpy")
+        };
         if !serial.is_empty() {
             cmd.args(["-s", serial]);
         }
