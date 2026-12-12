@@ -1,13 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <rect width="64" height="64" rx="14" fill="#1a1b26"/>
-  <!-- Golden Gate suspension bridge silhouette -->
-  <!-- Roadway deck -->
-  <path d="M6 44H58" stroke="#c0caf5" stroke-width="3.6" stroke-linecap="round"/>
-  <!-- Twin suspension towers -->
-  <path d="M18 13V52" stroke="#c0caf5" stroke-width="3.8" stroke-linecap="round"/>
-  <path d="M46 13V52" stroke="#c0caf5" stroke-width="3.8" stroke-linecap="round"/>
-  <!-- Main catenary suspension cable + outer approach cables -->
-  <path d="M7 37Q13.5 31 18 16Q32 48 46 16Q50.5 31 57 37" stroke="#f7768e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Vertical suspender cables -->
-  <path d="M25 28V44M32 32V44M39 28V44" stroke="#7aa2f7" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+  <!-- Covered breezeway roof -->
+  <path d="M8 16H56" stroke="#c0caf5" stroke-width="4" stroke-linecap="round"/>
+  <!-- Left & right architectural pillars / devices framing the passage -->
+  <path d="M12 16V50H22V16" stroke="#c0caf5" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M42 16V50H52V16" stroke="#c0caf5" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Breeze lines flowing through the open covered passage -->
+  <path d="M26 29C30 25 34 33 38 29" stroke="#7aa2f7" stroke-width="3" stroke-linecap="round"/>
+  <path d="M26 39C30 35 34 43 38 39" stroke="#9ece6a" stroke-width="3" stroke-linecap="round"/>
 </svg>

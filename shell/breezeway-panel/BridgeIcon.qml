@@ -1,7 +1,7 @@
 import QtQuick
 
-// Unmistakable Golden Gate suspension bridge silhouette for Breezeway.
-// Crisp at 14..24px in the Omarchy bar on both light and dark themes.
+// Minimalist architectural breezeway icon: two structures/devices connected by
+// a covered passage with an open breeze line flowing through the corridor.
 Canvas {
   id: canvas
   property real size: 16
@@ -27,45 +27,37 @@ Canvas {
     ctx.lineJoin = "round"
     ctx.strokeStyle = iconColor
 
-    // 1. Roadway deck
-    ctx.lineWidth = Math.max(1.7, 2.0 * s)
-    ctx.beginPath()
-    ctx.moveTo(1.5 * s, 16.5 * s)
-    ctx.lineTo(22.5 * s, 16.5 * s)
-    ctx.stroke()
-
-    // 2. Twin Golden Gate towers (with subtle lower piers)
+    // 1. Covered breezeway roof spanning both structures
     ctx.lineWidth = Math.max(1.8, 2.2 * s)
     ctx.beginPath()
-    ctx.moveTo(6.5 * s, 4.5 * s)
-    ctx.lineTo(6.5 * s, 20.0 * s)
-    ctx.moveTo(17.5 * s, 4.5 * s)
-    ctx.lineTo(17.5 * s, 20.0 * s)
+    ctx.moveTo(2.0 * s, 6.0 * s)
+    ctx.lineTo(22.0 * s, 6.0 * s)
     ctx.stroke()
 
-    // 3. Signature downward catenary main cable + outer approach cables
-    ctx.lineWidth = Math.max(1.4, 1.7 * s)
+    // 2. Left structure (desktop) & right structure (phone) framing the open passage
+    ctx.lineWidth = Math.max(1.7, 2.0 * s)
     ctx.beginPath()
-    // Left approach cable
-    ctx.moveTo(1.8 * s, 13.8 * s)
-    ctx.quadraticCurveTo(4.5 * s, 11.8 * s, 6.5 * s, 5.5 * s)
-    // Center main suspension catenary (curves DOWN toward deck)
-    ctx.moveTo(6.5 * s, 5.5 * s)
-    ctx.quadraticCurveTo(12.0 * s, 18.2 * s, 17.5 * s, 5.5 * s)
-    // Right approach cable
-    ctx.moveTo(17.5 * s, 5.5 * s)
-    ctx.quadraticCurveTo(19.5 * s, 11.8 * s, 22.2 * s, 13.8 * s)
+    // Left wall + inner column
+    ctx.moveTo(3.5 * s, 6.0 * s)
+    ctx.lineTo(3.5 * s, 19.0 * s)
+    ctx.lineTo(7.5 * s, 19.0 * s)
+    ctx.lineTo(7.5 * s, 6.0 * s)
+    // Right inner column + outer wall
+    ctx.moveTo(16.5 * s, 6.0 * s)
+    ctx.lineTo(16.5 * s, 19.0 * s)
+    ctx.lineTo(20.5 * s, 19.0 * s)
+    ctx.lineTo(20.5 * s, 6.0 * s)
     ctx.stroke()
 
-    // 4. Vertical suspender cables
-    ctx.lineWidth = Math.max(1.0, 1.15 * s)
+    // 3. Airy breeze strokes flowing through the covered passage
+    ctx.lineWidth = Math.max(1.3, 1.6 * s)
     ctx.beginPath()
-    ctx.moveTo(9.5 * s, 10.6 * s)
-    ctx.lineTo(9.5 * s, 16.5 * s)
-    ctx.moveTo(12.0 * s, 12.2 * s)
-    ctx.lineTo(12.0 * s, 16.5 * s)
-    ctx.moveTo(14.5 * s, 10.6 * s)
-    ctx.lineTo(14.5 * s, 16.5 * s)
+    // Upper breeze wave with soft curl
+    ctx.moveTo(9.2 * s, 11.2 * s)
+    ctx.bezierCurveTo(11.0 * s, 9.8 * s, 13.0 * s, 12.4 * s, 14.8 * s, 11.0 * s)
+    // Lower breeze wave
+    ctx.moveTo(9.2 * s, 15.2 * s)
+    ctx.bezierCurveTo(11.0 * s, 13.8 * s, 13.0 * s, 16.4 * s, 14.8 * s, 15.0 * s)
     ctx.stroke()
   }
 }
