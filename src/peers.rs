@@ -97,13 +97,14 @@ pub fn parse_tailscale_status_json(raw: &str) -> Result<Vec<DiscoveredPeer>, Str
 }
 
 pub fn parse_adb_devices_output(raw: &str) -> Vec<DiscoveredPeer> {
-    let mut out = Vec::new();
+    let mut raw_list: Vec<(bool, DiscoveredPeer)> = Vec::new();
     for line in raw.lines().skip(1) {
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() < 2 || parts[1] != "device" {
             continue;
         }
         let serial = parts[0];
+        let is_wifi = serial.contains(':');
         let mut device_name = None;
         let mut model = None;
         for token in &parts[2..] {
@@ -116,15 +117,38 @@ pub fn parse_adb_devices_output(raw: &str) -> Vec<DiscoveredPeer> {
         let hostname = device_name
             .or(model)
             .unwrap_or_else(|| serial.to_string());
-        out.push(DiscoveredPeer {
-            hostname,
-            dns_name: format!("adb:{serial}"),
-            address: format!("usb:{serial}"),
-            os: "phone-usb".into(),
-            online: true,
-            is_self: false,
-            transport: PeerTransport::UsbAdb,
-        });
+        raw_list.push((
+            is_wifi,
+            DiscoveredPeer {
+                hostname,
+                dns_name: format!("adb:{serial}"),
+                address: if is_wifi {
+                    format!("wifi:{serial}")
+                } else {
+                    format!("usb:{serial}")
+                },
+                os: if is_wifi {
+                    "phone-wifi".into()
+                } else {
+                    "phone-usb".into()
+                },
+                online: true,
+                is_self: false,
+                transport: PeerTransport::UsbAdb,
+            },
+        ));
+    }
+    // Deduplicate same phone when connected over both USB and Wi-Fi (prefer USB while plugged in;
+    // seamlessly fall back to Wi-Fi the moment the USB cable is unplugged).
+    raw_list.sort_by_key(|(is_wifi, _)| *is_wifi);
+    let mut out: Vec<DiscoveredPeer> = Vec::new();
+    for (_, peer) in raw_list {
+        if !out
+            .iter()
+            .any(|existing| existing.hostname.eq_ignore_ascii_case(&peer.hostname))
+        {
+            out.push(peer);
+        }
     }
     out
 }

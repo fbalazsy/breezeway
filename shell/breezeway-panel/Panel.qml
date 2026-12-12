@@ -327,7 +327,13 @@ Panel {
             }
 
             Text {
-              text: (root.activePeer && root.activePeer.via === "usb-adb") ? "USB" : "Tailscale"
+              text: {
+                if (!root.activePeer) return ""
+                if (root.activePeer.via === "usb-adb") {
+                  return String(root.activePeer.address || "").indexOf("wifi:") === 0 ? "Wi-Fi" : "USB"
+                }
+                return "Tailscale"
+              }
               color: root.accent
               font.family: root.fontFamily
               font.pixelSize: Style.space(10)

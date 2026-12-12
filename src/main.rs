@@ -627,29 +627,62 @@ fn cmd_mirror(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<
         return Err(format!("SetMirror failed: {err}"));
     }
     if enabled {
-        let endpoint = resp
+        let remote_ep = resp
             .parameters
             .and_then(|v| v.get("endpoint").and_then(Value::as_str).map(String::from))
-            .unwrap_or_else(|| format!("{target}:5900"));
-        println!("Phone screen active at {endpoint}");
-        if system::command_exists("wlvncc") {
-            let host = endpoint.split(':').next().unwrap_or(&target);
-            let _ = Command::new("wlvncc")
-                .arg(host)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            .unwrap_or_else(|| "127.0.0.1:5900".into());
+        // Encrypted SSH port-forward (127.0.0.1:15900 -> remote 127.0.0.1:5900) so VNC never
+        // needs an open port on the network — works seamlessly over Tailscale or LAN.
+        let local_port = 15900u16;
+        let dest = match cfg.ssh_user.as_deref() {
+            Some(u) if !u.is_empty() && !target.contains('@') => format!("{u}@{target}"),
+            _ => target.clone(),
+        };
+        let mut ssh_fwd = Command::new("ssh");
+        ssh_fwd.args([
+            "-fN",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-L",
+            &format!("127.0.0.1:{local_port}:{remote_ep}"),
+            &dest,
+        ]);
+        if let Some(port) = cfg.ssh_port {
+            ssh_fwd.args(["-p", &port.to_string()]);
+        }
+        let _ = ssh_fwd.status();
+        let local_ep = format!("127.0.0.1:{local_port}");
+        println!("Screen mirror tunneled over SSH at {local_ep} (-> {dest})");
+
+        let viewer = if system::command_exists("wlvncc") {
+            Some(("wlvncc", vec!["127.0.0.1".to_string(), local_port.to_string()]))
         } else if system::command_exists("vncviewer") {
-            let _ = Command::new("vncviewer")
-                .arg(&endpoint)
+            Some(("vncviewer", vec![local_ep]))
+        } else {
+            None
+        };
+        if let Some((bin, vargs)) = viewer {
+            let mut vc = if system::command_exists("setsid") {
+                let mut c = Command::new("setsid");
+                c.arg("-f").arg(bin);
+                c
+            } else {
+                Command::new(bin)
+            };
+            let _ = vc
+                .args(&vargs)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn();
         }
     } else {
-        println!("Phone screen stopped on {peer_query}");
+        let _ = Command::new("pkill")
+            .args(["-f", "ssh -fN.*15900:"])
+            .status();
+        println!("Screen mirror stopped on {peer_query}");
     }
     Ok(())
 }

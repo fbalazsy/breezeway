@@ -170,7 +170,7 @@ pub fn detect_capabilities(cfg: &BreezewayConfig) -> Vec<String> {
     if command_exists("xdg-open") || is_android_userspace() {
         caps.push("open-uri".into());
     }
-    if cfg.mirror && command_exists("omamobile-mirror") {
+    if cfg.mirror && (command_exists("omamobile-mirror") || command_exists("wayvnc")) {
         caps.push("mirror".into());
     }
     if cfg.hotspot && command_exists("nmcli") {
@@ -336,21 +336,46 @@ pub fn open_uri(uri: &str) -> Result<(), String> {
 }
 
 pub fn toggle_mirror(enabled: bool) -> Result<Option<String>, String> {
-    let action = if enabled { "on" } else { "off" };
-    let out = Command::new("omamobile-mirror")
-        .arg(action)
-        .output()
-        .map_err(|e| format!("run omamobile-mirror {action}: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("omamobile-mirror {action} failed: {}", stderr.trim()));
+    if command_exists("omamobile-mirror") {
+        let action = if enabled { "on" } else { "off" };
+        let out = Command::new("omamobile-mirror")
+            .arg(action)
+            .output()
+            .map_err(|e| format!("run omamobile-mirror {action}: {e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("omamobile-mirror {action} failed: {}", stderr.trim()));
+        }
+        return Ok(if enabled {
+            Some("127.0.0.1:5900".into())
+        } else {
+            None
+        });
     }
-    if enabled {
-        let host = local_hostname();
-        Ok(Some(format!("{host}:5900")))
-    } else {
-        Ok(None)
+    if command_exists("wayvnc") {
+        if enabled {
+            let _ = Command::new("pkill").args(["-x", "wayvnc"]).status();
+            let mut cmd = if command_exists("setsid") {
+                let mut c = Command::new("setsid");
+                c.args(["-f", "wayvnc", "127.0.0.1", "5900"]);
+                c
+            } else {
+                let mut c = Command::new("wayvnc");
+                c.args(["127.0.0.1", "5900"]);
+                c
+            };
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("spawn wayvnc: {e}"))?;
+            return Ok(Some("127.0.0.1:5900".into()));
+        } else {
+            let _ = Command::new("pkill").args(["-x", "wayvnc"]).status();
+            return Ok(None);
+        }
     }
+    Err("neither omamobile-mirror nor wayvnc found".into())
 }
 
 pub fn toggle_hotspot(enabled: bool) -> Result<(bool, Option<String>), String> {
