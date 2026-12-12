@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "id": "breezeway.panel",
+  "id": "io.github.fbalazsy.breezeway",
   "name": "Breezeway",
   "version": "0.2.0",
   "author": "František Balázsy",
   "license": "MIT",
-  "description": "Live phone & peer continuity stats (battery, RTT latency, transport) and 1-click controls for Breezeway in the Omarchy bar.",
+  "description": "Live phone and Linux peer continuity stats (battery, RTT latency, transport) and one-click controls for Breezeway in the Omarchy bar.",
   "kinds": [
     "bar-widget"
   ],
   "entryPoints": {
-    "barWidget": "Panel.qml"
+    "barWidget": "shell/breezeway-panel/Panel.qml"
   },
   "barWidget": {
     "displayName": "Breezeway",
-    "description": "Live Breezeway continuity stats, peer latency, battery, shared clipboard, screenshot, mirror, and hotspot controls.",
+    "description": "Architectural bridge icon with live peer battery, Varlink RTT latency, shared clipboard push, screenshot, ping, and phone screen controls.",
     "category": "Status",
     "allowMultiple": false,
     "defaultSection": "right",
@@ -26,7 +26,7 @@
         "key": "iconSize",
         "type": "integer",
         "label": "Icon size",
-        "min": 10,
+        "min": 12,
         "max": 24,
         "step": 1,
         "defaultValue": 18

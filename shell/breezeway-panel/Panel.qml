@@ -24,7 +24,7 @@ Panel {
   readonly property color accent: Commons.Color.accent
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property real iconSize: Math.max(10, Math.min(24, Number(setting("iconSize", 18))))
+  readonly property real iconSize: Math.max(12, Math.min(24, Number(setting("iconSize", 18))))
   readonly property bool hasConnectedPeer: activePeer !== null && activePeer.connected === true
   readonly property color barIconColor: hasConnectedPeer
     ? barForeground
@@ -56,7 +56,7 @@ Panel {
 
   function runAction(args, label) {
     lastActionMsg = label + "…"
-    Quickshell.execDetached(["/usr/local/bin/breezeway"].concat(args))
+    Quickshell.execDetached(["breezeway"].concat(args))
     actionClearTimer.restart()
   }
 
@@ -71,12 +71,10 @@ Panel {
     if (!activePeer) return
     var peer = activePeer.hostname
     var ts = Math.floor(Date.now() / 1000)
-    var out = "/tmp/breezeway-" + peer.toLowerCase() + "-" + ts + ".png"
-    lastActionMsg = "Capturing " + peer + "…"
-    Quickshell.execDetached([
-      "bash", "-lc",
-      "/usr/local/bin/breezeway shot '" + peer + "' '" + out + "' && notify-send -a Breezeway 'Screenshot saved' '" + out + "'"
-    ])
+    var home = Quickshell.env("HOME") || "/tmp"
+    var out = home + "/Pictures/breezeway-" + peer.toLowerCase() + "-" + ts + ".png"
+    lastActionMsg = "Saving screenshot to " + out
+    Quickshell.execDetached(["breezeway", "shot", peer, out])
     actionClearTimer.restart()
   }
 
@@ -92,7 +90,7 @@ Panel {
 
   Process {
     id: statusProc
-    command: ["/usr/local/bin/breezeway", "status", "--json"]
+    command: ["breezeway", "status", "--json"]
     stdout: SplitParser {
       splitMarker: ""
       onRead: function(chunk) { root.statusBuf += chunk }
@@ -149,13 +147,13 @@ Panel {
 
     Row {
       anchors.centerIn: parent
-      spacing: Style.space(4)
+      spacing: Style.space(5)
 
-      Text {
-        text: root.hasConnectedPeer ? "󰄜" : "󰄝"
-        color: root.barIconColor
-        font.family: root.fontFamily
-        font.pixelSize: Style.space(root.iconSize)
+      BridgeIcon {
+        size: Style.space(root.iconSize)
+        iconColor: root.barIconColor
+        accentColor: root.accent
+        active: root.hasConnectedPeer
         anchors.verticalCenter: parent.verticalCenter
       }
 
@@ -192,16 +190,16 @@ Panel {
       width: parent.width
       spacing: Style.space(10)
 
-      // Header row
+      // Header row with bridge icon
       RowLayout {
         width: parent.width
         spacing: Style.space(8)
 
-        Text {
-          text: "󰄜"
-          color: root.hasConnectedPeer ? root.accent : root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.space(18)
+        BridgeIcon {
+          size: Style.space(22)
+          iconColor: root.foreground
+          accentColor: root.accent
+          active: root.hasConnectedPeer
         }
 
         Column {
@@ -280,7 +278,9 @@ Panel {
         radius: Style.space(8)
         color: Qt.rgba(1, 1, 1, 0.05)
         border.width: 1
-        border.color: root.hasConnectedPeer ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.45) : Qt.rgba(1, 1, 1, 0.1)
+        border.color: root.hasConnectedPeer
+          ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.45)
+          : Qt.rgba(1, 1, 1, 0.1)
 
         Column {
           id: activeCol
@@ -347,7 +347,9 @@ Panel {
             Text {
               Layout.fillWidth: true
               horizontalAlignment: Text.AlignRight
-              text: (root.activePeer && root.activePeer.info) ? root.activePeer.info.role : (root.activePeer ? root.activePeer.os : "")
+              text: (root.activePeer && root.activePeer.info)
+                ? root.activePeer.info.role
+                : (root.activePeer ? root.activePeer.os : "")
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.space(11)
@@ -452,7 +454,7 @@ Panel {
                 var p = root.activePeer.hostname
                 if (modelData.action === "clip") root.runAction(["clip", "push", p], "Pushing clipboard")
                 else if (modelData.action === "shot") root.takeScreenshot()
-                else if (modelData.action === "notify") root.runAction(["notify", p, "Breezeway", "Ping from morpheus"], "Pinging " + p)
+                else if (modelData.action === "notify") root.runAction(["notify", p, "Breezeway", "Ping from desktop"], "Pinging " + p)
                 else if (modelData.action === "mirror") { root.runAction(["mirror", p, "on"], "Opening mirror"); root.close() }
               }
             }
@@ -464,6 +466,7 @@ Panel {
       Text {
         visible: root.lastActionMsg.length > 0
         width: parent.width
+        elide: Text.ElideMiddle
         text: root.lastActionMsg
         color: root.accent
         font.family: root.fontFamily

@@ -1,8 +1,8 @@
 # Maintainer: František Balázsy <fbalazsy@users.noreply.github.com>
 pkgname=breezeway
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="Vanilla-native continuity between Omarchy desktops and Omamobile phones"
+pkgdesc="Vanilla-native continuity & bidirectional agent bridge between Omarchy desktops and Omamobile phones"
 arch=('x86_64' 'aarch64')
 url="https://github.com/fbalazsy/breezeway"
 license=('MIT')
@@ -15,6 +15,7 @@ optdepends=(
   'networkmanager: remote hotspot toggling'
   'omamobile-mirror: phone screen mirroring'
   'pipewire: phone camera streaming'
+  'android-tools: zero-fork USB ADB transport for Android/omandy phones'
 )
 makedepends=('cargo')
 
@@ -35,5 +36,9 @@ package() {
   sed 's|/usr/local/bin/breezeway|/usr/bin/breezeway|g' systemd/breezeway.service \
     | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/breezeway.service"
   install -Dm644 packaging/config.example.toml "$pkgdir/usr/share/breezeway/config.example.toml"
+  install -Dm644 manifest.json "$pkgdir/usr/share/breezeway/omarchy-plugin/manifest.json"
+  install -Dm644 shell/breezeway-panel/Panel.qml "$pkgdir/usr/share/breezeway/omarchy-plugin/shell/breezeway-panel/Panel.qml"
+  install -Dm644 shell/breezeway-panel/BridgeIcon.qml "$pkgdir/usr/share/breezeway/omarchy-plugin/shell/breezeway-panel/BridgeIcon.qml"
+  install -Dm644 assets/breezeway-icon.svg "$pkgdir/usr/share/breezeway/omarchy-plugin/assets/breezeway-icon.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
