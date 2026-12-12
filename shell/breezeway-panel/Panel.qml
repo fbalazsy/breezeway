@@ -42,7 +42,7 @@ Panel {
     ? barForeground
     : (daemonRunning ? Qt.darker(barForeground, 1.25) : Qt.darker(barForeground, 1.7))
 
-  implicitWidth: Math.max(button.implicitWidth, barRow.implicitWidth + Style.space(12))
+  implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   function resolveActivePeer(list) {
@@ -174,29 +174,12 @@ Panel {
     bar: root.bar
     iconComponent: Component { Item {} }
 
-    Row {
-      id: barRow
+    BridgeIcon {
       anchors.centerIn: parent
-      spacing: Style.space(5)
-
-      BridgeIcon {
-        size: Style.space(root.iconSize)
-        iconColor: root.barIconColor
-        accentColor: root.accent
-        active: root.hasConnectedPeer
-        anchors.verticalCenter: parent.verticalCenter
-      }
-
-      Text {
-        visible: root.primaryPhone !== null && root.primaryPhone.info && root.primaryPhone.info.battery_percent !== null
-        text: (root.primaryPhone && root.primaryPhone.info && root.primaryPhone.info.battery_percent !== null)
-          ? (root.primaryPhone.info.battery_percent + "%")
-          : ""
-        color: root.barForeground
-        font.family: root.fontFamily
-        font.pixelSize: Style.space(11)
-        anchors.verticalCenter: parent.verticalCenter
-      }
+      size: Style.bar.iconSize > 0 ? Style.bar.iconSize : Style.space(root.iconSize)
+      iconColor: root.barIconColor
+      activeDotColor: root.accent
+      active: root.hasConnectedPeer
     }
 
     onPressed: function(buttonCode) {
@@ -226,9 +209,9 @@ Panel {
         spacing: Style.space(8)
 
         BridgeIcon {
-          size: Style.space(22)
+          size: Style.space(20)
           iconColor: root.foreground
-          accentColor: root.accent
+          activeDotColor: root.accent
           active: root.hasConnectedPeer
         }
 
@@ -245,8 +228,10 @@ Panel {
           }
 
           Text {
+            width: parent.width
+            elide: Text.ElideRight
             text: root.daemonRunning
-              ? (root.connectedCount + " connected · Varlink · 0 open ports")
+              ? (root.connectedCount + " connected · Varlink")
               : "Daemon stopped"
             color: root.dim
             font.family: root.fontFamily

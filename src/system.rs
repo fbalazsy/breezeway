@@ -283,6 +283,24 @@ pub fn send_notification(app: &str, summary: &str, body: &str) -> Result<(), Str
         if !status.success() {
             return Err(format!("cmd notification post exited with {status}"));
         }
+        // Wake display & trigger a crisp double-pulse haptic feedback so the ping is
+        // immediately felt and seen on the phone (even when screen is dimmed/asleep).
+        let _ = Command::new("input")
+            .args(["keyevent", "KEYCODE_WAKEUP"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("cmd")
+            .args(["vibrator_manager", "synced", "oneshot", "200"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        let _ = Command::new("cmd")
+            .args(["vibrator_manager", "synced", "oneshot", "200"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         return Ok(());
     }
     Err("no notification backend available".into())
