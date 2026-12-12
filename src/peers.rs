@@ -152,15 +152,28 @@ pub fn discover_adb_peers() -> Vec<DiscoveredPeer> {
     parse_adb_devices_output(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Discovers both Tailscale peers and USB-attached ADB phones.
+/// Discovers both Tailscale peers and USB-attached ADB phones, deduplicating offline
+/// Tailscale Android entries when the same phone is already connected via USB.
 pub fn discover_all_peers() -> Vec<DiscoveredPeer> {
-    let mut peers = discover_tailscale_peers().unwrap_or_default();
-    peers.extend(discover_adb_peers());
+    let ts_peers = discover_tailscale_peers().unwrap_or_default();
+    let adb_peers = discover_adb_peers();
+    let has_usb_phone = !adb_peers.is_empty();
+
+    let mut peers: Vec<DiscoveredPeer> = ts_peers
+        .into_iter()
+        .filter(|p| {
+            // Hide stale offline Tailscale android entry when USB phone is actively attached
+            !(has_usb_phone && !p.online && p.os.eq_ignore_ascii_case("android"))
+        })
+        .collect();
+    peers.extend(adb_peers);
     peers
 }
 
 /// Resolves a user-supplied peer query (`hostname`, MagicDNS, IP, `adb:<serial>`, or `adb`)
 /// to its transport target string (`adb:<serial>` or SSH host).
+/// Prefers short `hostname` over FQDN so `~/.ssh/config` entries (e.g. `Host hypnos`)
+/// and Tailscale MagicDNS short names both work seamlessly.
 pub fn resolve_peer_target(query: &str, peers: &[DiscoveredPeer]) -> String {
     if query.starts_with("adb:") {
         return query.to_string();
@@ -170,19 +183,24 @@ pub fn resolve_peer_target(query: &str, peers: &[DiscoveredPeer]) -> String {
             return p.dns_name.clone();
         }
     }
-    // Prefer online USB/Tailscale match by hostname, dns_name, or address.
+    let pick = |p: &DiscoveredPeer| -> String {
+        if p.transport == PeerTransport::UsbAdb {
+            return p.dns_name.clone();
+        }
+        if !p.hostname.is_empty() && !p.hostname.contains(' ') {
+            return p.hostname.clone();
+        }
+        if !p.dns_name.is_empty() {
+            return p.dns_name.clone();
+        }
+        p.address.clone()
+    };
     for p in peers.iter().filter(|p| p.online) {
         if p.hostname.eq_ignore_ascii_case(query)
             || p.dns_name.eq_ignore_ascii_case(query)
             || p.address.eq_ignore_ascii_case(query)
         {
-            if !p.dns_name.is_empty() {
-                return p.dns_name.clone();
-            }
-            if !p.address.is_empty() {
-                return p.address.clone();
-            }
-            return p.hostname.clone();
+            return pick(p);
         }
     }
     for p in peers {
@@ -190,13 +208,7 @@ pub fn resolve_peer_target(query: &str, peers: &[DiscoveredPeer]) -> String {
             || p.dns_name.eq_ignore_ascii_case(query)
             || p.address.eq_ignore_ascii_case(query)
         {
-            if !p.dns_name.is_empty() {
-                return p.dns_name.clone();
-            }
-            if !p.address.is_empty() {
-                return p.address.clone();
-            }
-            return p.hostname.clone();
+            return pick(p);
         }
     }
     query.to_string()

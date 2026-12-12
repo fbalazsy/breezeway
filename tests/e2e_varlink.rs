@@ -191,7 +191,7 @@ fn tailscale_status_parsing_and_security_helpers() {
     }"#;
     let peers = parse_tailscale_status_json(sample).unwrap();
     assert_eq!(peers.len(), 2);
-    assert_eq!(resolve_peer_target("pong", &peers), "pong.tailnet.ts.net");
+    assert_eq!(resolve_peer_target("pong", &peers), "pong");
     assert!(is_sensitive_mime(&["x-kde-passwordManagerHint".into()]));
     assert!(!is_sensitive_mime(&["text/plain;charset=utf-8".into()]));
     assert!(is_safe_uri("https://omarchy.org/docs"));

@@ -15,6 +15,7 @@ Panel {
 
   property bool daemonRunning: false
   property var peers: []
+  property string selectedHost: ""
   property var activePeer: null
   property string lastActionMsg: ""
   property bool refreshing: false
@@ -25,16 +26,32 @@ Panel {
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property real iconSize: Math.max(12, Math.min(24, Number(setting("iconSize", 18))))
-  readonly property bool hasConnectedPeer: activePeer !== null && activePeer.connected === true
+  readonly property int connectedCount: {
+    var c = 0
+    for (var i = 0; i < peers.length; i++) if (peers[i].connected) c++
+    return c
+  }
+  readonly property var primaryPhone: {
+    for (var i = 0; i < peers.length; i++) {
+      if (peers[i].connected && peers[i].info && peers[i].info.role === "phone") return peers[i]
+    }
+    return null
+  }
+  readonly property bool hasConnectedPeer: connectedCount > 0
   readonly property color barIconColor: hasConnectedPeer
     ? barForeground
     : (daemonRunning ? Qt.darker(barForeground, 1.25) : Qt.darker(barForeground, 1.7))
 
-  implicitWidth: button.implicitWidth
+  implicitWidth: Math.max(button.implicitWidth, barRow.implicitWidth + Style.space(12))
   implicitHeight: button.implicitHeight
 
-  function pickActivePeer(list) {
+  function resolveActivePeer(list) {
     if (!list || list.length === 0) return null
+    if (selectedHost.length > 0) {
+      for (var s = 0; s < list.length; s++) {
+        if (list[s].hostname === selectedHost) return list[s]
+      }
+    }
     for (var i = 0; i < list.length; i++) {
       if (list[i].connected && list[i].info && list[i].info.role === "phone") return list[i]
     }
@@ -45,6 +62,11 @@ Panel {
       if (list[k].online) return list[k]
     }
     return list[0]
+  }
+
+  function selectPeer(host) {
+    selectedHost = host
+    activePeer = resolveActivePeer(peers)
   }
 
   function refresh() {
@@ -73,7 +95,7 @@ Panel {
     var ts = Math.floor(Date.now() / 1000)
     var home = Quickshell.env("HOME") || "/tmp"
     var out = home + "/Pictures/breezeway-" + peer.toLowerCase() + "-" + ts + ".png"
-    lastActionMsg = "Saving screenshot to " + out
+    lastActionMsg = "Saving screenshot → " + out
     Quickshell.execDetached(["breezeway", "shot", peer, out])
     actionClearTimer.restart()
   }
@@ -101,8 +123,15 @@ Panel {
         try {
           var doc = JSON.parse(root.statusBuf)
           root.daemonRunning = !!doc.daemon_running
-          root.peers = doc.peers || []
-          root.activePeer = root.pickActivePeer(root.peers)
+          var list = doc.peers || []
+          list.sort(function(a, b) {
+            var sa = (a.connected ? 2 : 0) + (a.online ? 1 : 0)
+            var sb = (b.connected ? 2 : 0) + (b.online ? 1 : 0)
+            if (sb !== sa) return sb - sa
+            return String(a.hostname).localeCompare(String(b.hostname))
+          })
+          root.peers = list
+          root.activePeer = root.resolveActivePeer(list)
         } catch (e) {}
       }
     }
@@ -146,6 +175,7 @@ Panel {
     iconComponent: Component { Item {} }
 
     Row {
+      id: barRow
       anchors.centerIn: parent
       spacing: Style.space(5)
 
@@ -158,9 +188,9 @@ Panel {
       }
 
       Text {
-        visible: root.hasConnectedPeer && root.activePeer && root.activePeer.info && root.activePeer.info.battery_percent !== null
-        text: (root.activePeer && root.activePeer.info && root.activePeer.info.battery_percent !== null)
-          ? (root.activePeer.info.battery_percent + "%")
+        visible: root.primaryPhone !== null && root.primaryPhone.info && root.primaryPhone.info.battery_percent !== null
+        text: (root.primaryPhone && root.primaryPhone.info && root.primaryPhone.info.battery_percent !== null)
+          ? (root.primaryPhone.info.battery_percent + "%")
           : ""
         color: root.barForeground
         font.family: root.fontFamily
@@ -182,8 +212,8 @@ Panel {
     bar: root.bar
     open: root.opened
     centerOnBar: root.centredOnBar
-    contentWidth: panel.fittedContentWidth(Style.space(350))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(540))
+    contentWidth: panel.fittedContentWidth(Style.space(360))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight, Style.space(560))
 
     Column {
       id: column
@@ -215,14 +245,15 @@ Panel {
           }
 
           Text {
-            text: root.daemonRunning ? "Varlink active · 0 open ports" : "Daemon stopped"
+            text: root.daemonRunning
+              ? (root.connectedCount + " connected · Varlink · 0 open ports")
+              : "Daemon stopped"
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.space(11)
           }
         }
 
-        // Refresh button
         Rectangle {
           width: Style.space(28)
           height: Style.space(28)
@@ -245,7 +276,6 @@ Panel {
           }
         }
 
-        // Daemon toggle pill
         Rectangle {
           width: Style.space(48)
           height: Style.space(24)
@@ -270,7 +300,7 @@ Panel {
 
       PanelSeparator { foreground: root.foreground }
 
-      // Active peer live stats card
+      // Selected peer live stats card
       Rectangle {
         visible: root.activePeer !== null
         width: parent.width
@@ -278,7 +308,7 @@ Panel {
         radius: Style.space(8)
         color: Qt.rgba(1, 1, 1, 0.05)
         border.width: 1
-        border.color: root.hasConnectedPeer
+        border.color: (root.activePeer && root.activePeer.connected)
           ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.45)
           : Qt.rgba(1, 1, 1, 0.1)
 
@@ -298,7 +328,7 @@ Panel {
               width: Style.space(8)
               height: Style.space(8)
               radius: Style.space(4)
-              color: root.hasConnectedPeer ? "#9ece6a" : "#e0af68"
+              color: (root.activePeer && root.activePeer.connected) ? "#9ece6a" : "#e0af68"
             }
 
             Text {
@@ -318,7 +348,7 @@ Panel {
             }
           }
 
-          // Live stats strip: Battery | RTT | Role
+          // Live stats strip: Power | RTT | Role
           RowLayout {
             width: parent.width
             spacing: Style.space(12)
@@ -356,7 +386,6 @@ Panel {
             }
           }
 
-          // Capabilities line
           Text {
             visible: root.activePeer && root.activePeer.info && root.activePeer.info.capabilities
             width: parent.width
@@ -402,9 +431,9 @@ Panel {
         }
       }
 
-      // Quick Controls Grid (2x2)
+      // Quick Controls Grid (2x2) for the selected connected peer
       GridLayout {
-        visible: root.hasConnectedPeer
+        visible: root.activePeer !== null && root.activePeer.connected === true
         width: parent.width
         columns: 2
         columnSpacing: Style.space(6)
@@ -414,8 +443,8 @@ Panel {
           model: [
             { icon: "󰅌", label: "Push Clip", action: "clip" },
             { icon: "󰄀", label: "Screenshot", action: "shot" },
-            { icon: "󰂚", label: "Ping Phone", action: "notify" },
-            { icon: "󰍹", label: "Phone Screen", action: "mirror" }
+            { icon: "󰂚", label: "Ping Device", action: "notify" },
+            { icon: "󰍹", label: "Screen Mirror", action: "mirror" }
           ]
 
           Rectangle {
@@ -452,7 +481,7 @@ Panel {
               hoverEnabled: true
               onClicked: {
                 var p = root.activePeer.hostname
-                if (modelData.action === "clip") root.runAction(["clip", "push", p], "Pushing clipboard")
+                if (modelData.action === "clip") root.runAction(["clip", "push", p], "Pushing clipboard to " + p)
                 else if (modelData.action === "shot") root.takeScreenshot()
                 else if (modelData.action === "notify") root.runAction(["notify", p, "Breezeway", "Ping from desktop"], "Pinging " + p)
                 else if (modelData.action === "mirror") { root.runAction(["mirror", p, "on"], "Opening mirror"); root.close() }
@@ -462,7 +491,6 @@ Panel {
         }
       }
 
-      // Feedback banner
       Text {
         visible: root.lastActionMsg.length > 0
         width: parent.width
@@ -475,7 +503,7 @@ Panel {
 
       PanelSeparator { foreground: root.foreground }
 
-      // All discovered peers
+      // Clickable peer switcher list
       Column {
         width: parent.width
         spacing: Style.space(4)
@@ -491,34 +519,59 @@ Panel {
         Repeater {
           model: root.peers
 
-          RowLayout {
+          Rectangle {
             required property var modelData
+            readonly property bool isSelected: root.activePeer !== null && root.activePeer.hostname === modelData.hostname
             width: parent.width
-            spacing: Style.space(8)
+            height: Style.space(28)
+            radius: Style.space(6)
+            color: isSelected
+              ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.16)
+              : (peerMa.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : "transparent")
 
-            Rectangle {
-              width: Style.space(6)
-              height: Style.space(6)
-              radius: Style.space(3)
-              color: modelData.connected ? "#9ece6a" : (modelData.online ? "#7aa2f7" : root.dim)
+            RowLayout {
+              anchors.fill: parent
+              anchors.leftMargin: Style.space(8)
+              anchors.rightMargin: Style.space(8)
+              spacing: Style.space(8)
+
+              Rectangle {
+                width: Style.space(7)
+                height: Style.space(7)
+                radius: Style.space(4)
+                color: modelData.connected ? "#9ece6a" : (modelData.online ? "#7aa2f7" : root.dim)
+              }
+
+              Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: modelData.hostname
+                color: modelData.online ? root.foreground : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.space(12)
+                font.bold: isSelected
+              }
+
+              Text {
+                text: {
+                  if (modelData.connected && modelData.info) {
+                    var pwr = modelData.info.battery_percent !== null ? (modelData.info.battery_percent + "% · ") : ""
+                    var rtt = modelData.latency_ms !== null ? (modelData.latency_ms + " ms") : "ready"
+                    return pwr + rtt
+                  }
+                  return modelData.online ? modelData.via : "offline"
+                }
+                color: modelData.connected ? root.accent : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.space(11)
+              }
             }
 
-            Text {
-              Layout.fillWidth: true
-              elide: Text.ElideRight
-              text: modelData.hostname
-              color: modelData.online ? root.foreground : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.space(12)
-            }
-
-            Text {
-              text: modelData.connected && modelData.latency_ms !== null
-                ? (modelData.latency_ms + " ms")
-                : (modelData.online ? modelData.via : "offline")
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.space(11)
+            MouseArea {
+              id: peerMa
+              anchors.fill: parent
+              hoverEnabled: true
+              onClicked: root.selectPeer(modelData.hostname)
             }
           }
         }

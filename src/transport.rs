@@ -158,6 +158,19 @@ pub fn call_adb(
         let _ = fs::remove_file(&fwd_sock);
     }
 
+    // Clear any stale adb forward entry so `adb forward` always recreates the socket file.
+    let mut rm_cmd = Command::new("adb");
+    if let Some(s) = serial {
+        if !s.is_empty() {
+            rm_cmd.args(["-s", s]);
+        }
+    }
+    let _ = rm_cmd
+        .args(["forward", "--remove", &format!("localfilesystem:{}", fwd_sock.display())])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
     let mut cmd = Command::new("adb");
     if let Some(s) = serial {
         if !s.is_empty() {
@@ -176,7 +189,28 @@ pub fn call_adb(
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!("adb forward failed: {}", stderr.trim()));
     }
-    call_unix(&fwd_sock, method, parameters)
+    match call_unix(&fwd_sock, method, parameters.clone()) {
+        Ok(resp) => Ok(resp),
+        Err(_) => {
+            // Auto-start daemon on the USB phone if binary is deployed there (survives replug/reboot).
+            let mut wake = Command::new("adb");
+            if let Some(s) = serial {
+                if !s.is_empty() {
+                    wake.args(["-s", s]);
+                }
+            }
+            let _ = wake
+                .args([
+                    "shell",
+                    "if [ -x /data/local/tmp/breezeway ]; then setsid /data/local/tmp/breezeway daemon --no-clip-watch >/data/local/tmp/breezeway.log 2>&1 </dev/null & fi",
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            thread::sleep(std::time::Duration::from_millis(250));
+            call_unix(&fwd_sock, method, parameters)
+        }
+    }
 }
 
 /// Unified peer RPC dispatcher: routes `adb:<serial>` over USB ADB and everything else over
