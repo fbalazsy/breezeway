@@ -494,25 +494,36 @@ Panel {
             border.width: 1
             border.color: Qt.rgba(1, 1, 1, 0.08)
 
-            Row {
-              anchors.centerIn: parent
-              spacing: Style.space(6)
+            RowLayout {
+              anchors.fill: parent
+              anchors.leftMargin: Style.space(12)
+              anchors.rightMargin: Style.space(10)
+              spacing: Style.space(8)
 
-              Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: modelData.icon
-                color: root.accent
-                font.family: root.fontFamily
-                font.pixelSize: Style.space(14)
-                verticalAlignment: Text.AlignVCenter
+              Item {
+                Layout.alignment: Qt.AlignVCenter
+                width: Style.space(16)
+                height: Style.space(16)
+
+                Text {
+                  anchors.centerIn: parent
+                  text: modelData.icon
+                  color: root.accent
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.space(14)
+                  horizontalAlignment: Text.AlignHCenter
+                  verticalAlignment: Text.AlignVCenter
+                }
               }
 
               Text {
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
                 text: modelData.label
                 color: root.foreground
                 font.family: root.fontFamily
-                font.pixelSize: Style.space(11)
+                font.pixelSize: Style.space(12)
+                elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
               }
             }
