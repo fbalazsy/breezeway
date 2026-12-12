@@ -4,7 +4,7 @@ use std::io::{self, BufRead, Write};
 
 pub const ORG_BREEZEWAY_PEER_INTERFACE: &str = "org.breezeway.Peer";
 pub const ORG_BREEZEWAY_PEER_IDL: &str = include_str!("../spec/org.breezeway.Peer.varlink");
-pub const MAX_VARLINK_FRAME_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_VARLINK_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,6 +31,14 @@ pub struct Activity {
     pub app_id: String,
     pub title: String,
     pub uri: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppEntry {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub running: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

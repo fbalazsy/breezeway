@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "breezeway.panel",
+  "name": "Breezeway",
+  "version": "0.2.0",
+  "author": "František Balázsy",
+  "license": "MIT",
+  "description": "Live phone & peer continuity stats (battery, RTT latency, transport) and 1-click controls for Breezeway in the Omarchy bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Breezeway",
+    "description": "Live Breezeway continuity stats, peer latency, battery, shared clipboard, screenshot, mirror, and hotspot controls.",
+    "category": "Status",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "iconSize": 18
+    },
+    "schema": [
+      {
+        "key": "iconSize",
+        "type": "integer",
+        "label": "Icon size",
+        "min": 10,
+        "max": 24,
+        "step": 1,
+        "defaultValue": 18
+      }
+    ]
+  }
+}

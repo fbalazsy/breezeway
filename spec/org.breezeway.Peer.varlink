@@ -33,6 +33,13 @@ type Activity (
     uri: string
 )
 
+type AppEntry (
+    id: string,
+    name: string,
+    kind: string,
+    running: bool
+)
+
 method GetInfo() -> (info: DeviceInfo)
 method AnnounceClipboard(entry: ClipboardEntry) -> (accepted: bool, reason: ?string)
 method FetchClipboard(id: string, mime_type: string) -> (data_base64: string)
@@ -42,6 +49,12 @@ method OpenUri(uri: string) -> ()
 method SetMirror(enabled: bool) -> (endpoint: ?string)
 method SetHotspot(enabled: bool) -> (active: bool, ssid: ?string)
 method SetCamera(enabled: bool) -> (endpoint: ?string)
+method ListApps() -> (apps: []AppEntry)
+method LaunchApp(app_id: string) -> ()
+method StopApp(app_id: string) -> ()
+method ScreenShot() -> (png_base64: string)
+method InputAction(kind: string, x: ?int, y: ?int, x2: ?int, y2: ?int, text: ?string, key: ?string) -> ()
+method Exec(command: string) -> (exit_code: int, stdout: string, stderr: string)
 
 error InvalidParameter (parameter: string)
 error FeatureDisabled (feature: string)

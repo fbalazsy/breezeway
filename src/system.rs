@@ -1,5 +1,5 @@
 use crate::config::BreezewayConfig;
-use crate::protocol::{Activity, DeviceInfo, DeviceRole};
+use crate::protocol::{Activity, AppEntry, DeviceInfo, DeviceRole};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Write;
@@ -179,6 +179,9 @@ pub fn detect_capabilities(cfg: &BreezewayConfig) -> Vec<String> {
     if cfg.camera && command_exists("pw-cli") {
         caps.push("camera".into());
     }
+    if is_android_userspace() || command_exists("hyprctl") {
+        caps.push("agent-control".into());
+    }
     caps
 }
 
@@ -354,4 +357,235 @@ pub fn toggle_hotspot(enabled: bool) -> Result<(bool, Option<String>), String> {
         }
         Ok((false, None))
     }
+}
+
+/// Lists apps/windows natively: Android third-party packages on phone, Hyprland clients on desktop.
+pub fn list_apps() -> Result<Vec<AppEntry>, String> {
+    if is_android_userspace() {
+        let out = Command::new("pm")
+            .args(["list", "packages", "-3"])
+            .output()
+            .map_err(|e| format!("run pm list packages: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        let mut apps: Vec<AppEntry> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("package:"))
+            .map(|pkg| AppEntry {
+                id: pkg.to_string(),
+                name: pkg.rsplit('.').next().unwrap_or(pkg).to_string(),
+                kind: "android".into(),
+                running: false,
+            })
+            .collect();
+        apps.sort_by(|a, b| a.id.cmp(&b.id));
+        return Ok(apps);
+    }
+
+    if command_exists("hyprctl") {
+        let out = Command::new("hyprctl")
+            .args(["clients", "-j"])
+            .output()
+            .map_err(|e| format!("run hyprctl clients -j: {e}"))?;
+        if out.status.success() {
+            if let Ok(arr) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) {
+                let apps = arr
+                    .into_iter()
+                    .filter_map(|v| {
+                        let class = v.get("class")?.as_str()?.to_string();
+                        if class.is_empty() {
+                            return None;
+                        }
+                        let title = v
+                            .get("title")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or(&class)
+                            .to_string();
+                        Some(AppEntry {
+                            id: class,
+                            name: title,
+                            kind: "hyprland".into(),
+                            running: true,
+                        })
+                    })
+                    .collect();
+                return Ok(apps);
+            }
+        }
+    }
+    Ok(Vec::new())
+}
+
+pub fn launch_app(app_id: &str) -> Result<(), String> {
+    let id = app_id.trim();
+    if id.is_empty() || id.contains('\n') || id.contains(';') {
+        return Err(format!("invalid app_id: {id}"));
+    }
+    if is_android_userspace() {
+        let out = Command::new("monkey")
+            .args(["-p", id, "-c", "android.intent.category.LAUNCHER", "1"])
+            .output()
+            .map_err(|e| format!("run monkey: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("launch {id} failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        return Ok(());
+    }
+    if command_exists("hyprctl") {
+        let status = Command::new("hyprctl")
+            .args(["dispatch", "exec", id])
+            .status()
+            .map_err(|e| format!("run hyprctl dispatch exec: {e}"))?;
+        if !status.success() {
+            return Err(format!("hyprctl dispatch exec {id} exited with {status}"));
+        }
+        return Ok(());
+    }
+    Err("no app launcher available".into())
+}
+
+pub fn stop_app(app_id: &str) -> Result<(), String> {
+    let id = app_id.trim();
+    if id.is_empty() || id.contains('\n') || id.contains(';') {
+        return Err(format!("invalid app_id: {id}"));
+    }
+    if is_android_userspace() {
+        let status = Command::new("am")
+            .args(["force-stop", id])
+            .status()
+            .map_err(|e| format!("run am force-stop: {e}"))?;
+        if !status.success() {
+            return Err(format!("am force-stop {id} exited with {status}"));
+        }
+        return Ok(());
+    }
+    if command_exists("hyprctl") {
+        let status = Command::new("hyprctl")
+            .args(["dispatch", "closewindow", &format!("class:{id}")])
+            .status()
+            .map_err(|e| format!("run hyprctl closewindow: {e}"))?;
+        if !status.success() {
+            return Err(format!("hyprctl closewindow {id} exited with {status}"));
+        }
+        return Ok(());
+    }
+    Err("no app stopper available".into())
+}
+
+pub fn take_screenshot_png() -> Result<Vec<u8>, String> {
+    if is_android_userspace() {
+        let out = Command::new("screencap")
+            .arg("-p")
+            .output()
+            .map_err(|e| format!("run screencap: {e}"))?;
+        if !out.status.success() || out.stdout.is_empty() {
+            return Err("screencap returned empty output".into());
+        }
+        return Ok(out.stdout);
+    }
+    if command_exists("grim") {
+        let out = Command::new("grim")
+            .arg("-")
+            .output()
+            .map_err(|e| format!("run grim: {e}"))?;
+        if !out.status.success() || out.stdout.is_empty() {
+            return Err("grim returned empty output".into());
+        }
+        return Ok(out.stdout);
+    }
+    Err("no screenshot backend available (screencap/grim)".into())
+}
+
+pub fn input_action(
+    kind: &str,
+    x: Option<i64>,
+    y: Option<i64>,
+    x2: Option<i64>,
+    y2: Option<i64>,
+    text: Option<&str>,
+    key: Option<&str>,
+) -> Result<(), String> {
+    if is_android_userspace() {
+        let mut cmd = Command::new("input");
+        match kind {
+            "tap" => {
+                let (Some(x), Some(y)) = (x, y) else {
+                    return Err("tap requires x and y".into());
+                };
+                cmd.args(["tap", &x.to_string(), &y.to_string()]);
+            }
+            "swipe" => {
+                let (Some(x), Some(y), Some(x2), Some(y2)) = (x, y, x2, y2) else {
+                    return Err("swipe requires x, y, x2, y2".into());
+                };
+                cmd.args(["swipe", &x.to_string(), &y.to_string(), &x2.to_string(), &y2.to_string()]);
+            }
+            "text" => {
+                let Some(t) = text else {
+                    return Err("text requires text".into());
+                };
+                let escaped = t.replace(' ', "%s");
+                cmd.args(["text", &escaped]);
+            }
+            "key" => {
+                let Some(k) = key else {
+                    return Err("key requires key".into());
+                };
+                cmd.args(["keyevent", k]);
+            }
+            other => return Err(format!("unknown input kind: {other}")),
+        }
+        let status = cmd.status().map_err(|e| format!("run input: {e}"))?;
+        if !status.success() {
+            return Err(format!("input {kind} exited with {status}"));
+        }
+        return Ok(());
+    }
+
+    match kind {
+        "text" => {
+            let Some(t) = text else {
+                return Err("text requires text".into());
+            };
+            let status = Command::new("wtype")
+                .arg(t)
+                .status()
+                .map_err(|e| format!("run wtype: {e}"))?;
+            if !status.success() {
+                return Err(format!("wtype exited with {status}"));
+            }
+            Ok(())
+        }
+        "key" => {
+            let Some(k) = key else {
+                return Err("key requires key".into());
+            };
+            let status = Command::new("wtype")
+                .args(["-k", k])
+                .status()
+                .map_err(|e| format!("run wtype -k: {e}"))?;
+            if !status.success() {
+                return Err(format!("wtype -k exited with {status}"));
+            }
+            Ok(())
+        }
+        other => Err(format!("desktop input kind '{other}' not supported (use exec with wl)")),
+    }
+}
+
+pub fn exec_command(command: &str) -> Result<(i32, String, String), String> {
+    let shell = if Path::new("/bin/sh").exists() {
+        "/bin/sh"
+    } else {
+        "/system/bin/sh"
+    };
+    let out = Command::new(shell)
+        .args(["-c", command])
+        .output()
+        .map_err(|e| format!("run {shell}: {e}"))?;
+    let code = out.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    Ok((code, stdout, stderr))
 }

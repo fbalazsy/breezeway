@@ -374,6 +374,126 @@ pub fn dispatch_request(
             };
             VarlinkResponse::ok(json!({ "endpoint": endpoint }))
         }
+        "org.breezeway.Peer.ListApps" => {
+            if !apply_side_effects {
+                return VarlinkResponse::ok(json!({ "apps": [] }));
+            }
+            match system::list_apps() {
+                Ok(apps) => VarlinkResponse::ok(json!({ "apps": apps })),
+                Err(e) => {
+                    VarlinkResponse::err("org.breezeway.Peer.CommandFailed", json!({ "message": e }))
+                }
+            }
+        }
+        "org.breezeway.Peer.LaunchApp" => {
+            let app_id = req
+                .parameters
+                .get("app_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if app_id.is_empty() {
+                return VarlinkResponse::err(
+                    "org.breezeway.Peer.InvalidParameter",
+                    json!({ "parameter": "app_id" }),
+                );
+            }
+            if !apply_side_effects {
+                return VarlinkResponse::ok(json!({}));
+            }
+            match system::launch_app(app_id) {
+                Ok(()) => VarlinkResponse::ok(json!({})),
+                Err(e) => {
+                    VarlinkResponse::err("org.breezeway.Peer.CommandFailed", json!({ "message": e }))
+                }
+            }
+        }
+        "org.breezeway.Peer.StopApp" => {
+            let app_id = req
+                .parameters
+                .get("app_id")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if app_id.is_empty() {
+                return VarlinkResponse::err(
+                    "org.breezeway.Peer.InvalidParameter",
+                    json!({ "parameter": "app_id" }),
+                );
+            }
+            if !apply_side_effects {
+                return VarlinkResponse::ok(json!({}));
+            }
+            match system::stop_app(app_id) {
+                Ok(()) => VarlinkResponse::ok(json!({})),
+                Err(e) => {
+                    VarlinkResponse::err("org.breezeway.Peer.CommandFailed", json!({ "message": e }))
+                }
+            }
+        }
+        "org.breezeway.Peer.ScreenShot" => {
+            if !apply_side_effects {
+                return VarlinkResponse::ok(json!({ "png_base64": "" }));
+            }
+            match system::take_screenshot_png() {
+                Ok(bytes) => VarlinkResponse::ok(json!({ "png_base64": BASE64.encode(bytes) })),
+                Err(e) => {
+                    VarlinkResponse::err("org.breezeway.Peer.CommandFailed", json!({ "message": e }))
+                }
+            }
+        }
+        "org.breezeway.Peer.InputAction" => {
+            let kind = req
+                .parameters
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if kind.is_empty() {
+                return VarlinkResponse::err(
+                    "org.breezeway.Peer.InvalidParameter",
+                    json!({ "parameter": "kind" }),
+                );
+            }
+            if !apply_side_effects {
+                return VarlinkResponse::ok(json!({}));
+            }
+            let x = req.parameters.get("x").and_then(Value::as_i64);
+            let y = req.parameters.get("y").and_then(Value::as_i64);
+            let x2 = req.parameters.get("x2").and_then(Value::as_i64);
+            let y2 = req.parameters.get("y2").and_then(Value::as_i64);
+            let text = req.parameters.get("text").and_then(Value::as_str);
+            let key = req.parameters.get("key").and_then(Value::as_str);
+            match system::input_action(kind, x, y, x2, y2, text, key) {
+                Ok(()) => VarlinkResponse::ok(json!({})),
+                Err(e) => {
+                    VarlinkResponse::err("org.breezeway.Peer.CommandFailed", json!({ "message": e }))
+                }
+            }
+        }
+        "org.breezeway.Peer.Exec" => {
+            let command = req
+                .parameters
+                .get("command")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if command.is_empty() {
+                return VarlinkResponse::err(
+                    "org.breezeway.Peer.InvalidParameter",
+                    json!({ "parameter": "command" }),
+                );
+            }
+            if !apply_side_effects {
+                return VarlinkResponse::ok(json!({ "exit_code": 0, "stdout": "", "stderr": "" }));
+            }
+            match system::exec_command(command) {
+                Ok((exit_code, stdout, stderr)) => VarlinkResponse::ok(json!({
+                    "exit_code": exit_code,
+                    "stdout": stdout,
+                    "stderr": stderr
+                })),
+                Err(e) => {
+                    VarlinkResponse::err("org.breezeway.Peer.CommandFailed", json!({ "message": e }))
+                }
+            }
+        }
         other => VarlinkResponse::err(
             "org.varlink.service.MethodNotFound",
             json!({ "method": other }),

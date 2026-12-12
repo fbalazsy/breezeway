@@ -88,11 +88,12 @@ fn call_child_varlink(
             .map_err(|e| format!("decode varlink response from {label}: {e}"));
     }
 
-    let output = child
-        .wait_with_output()
+    // Do NOT use `wait_with_output()` here: OpenSSH ControlPersist spawns a background master
+    // that may keep the inherited stderr pipe open for ControlPersist seconds.
+    let status = child
+        .wait()
         .map_err(|e| format!("wait {label}: {e}"))?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    Err(format!("{label} failed: {}", stderr.trim()))
+    Err(format!("{label} failed (exit {status})"))
 }
 
 /// Calls a Varlink method on a remote peer over stock OpenSSH with ControlMaster multiplexing
@@ -136,29 +137,46 @@ pub fn call_ssh(
     call_child_varlink(cmd, &format!("ssh {dest}"), method, parameters)
 }
 
-/// Calls a Varlink method on a USB-connected phone over `adb exec-out` (zero open ports).
+/// Calls a Varlink method on a USB-connected phone via zero-fork `adb forward`
+/// (`localfilesystem:<runtime>/adb-<serial>.sock` -> `localabstract:org.breezeway.Peer`).
+/// Sub-millisecond latency once forwarded, zero per-RPC process spawn.
 pub fn call_adb(
     serial: Option<&str>,
     method: &str,
     parameters: Value,
 ) -> Result<VarlinkResponse, String> {
+    let rt = runtime_dir();
+    let _ = fs::create_dir_all(&rt);
+    let _ = fs::set_permissions(&rt, fs::Permissions::from_mode(0o700));
+    let key = serial.filter(|s| !s.is_empty()).unwrap_or("default");
+    let fwd_sock = rt.join(format!("adb-{key}.sock"));
+
+    if fwd_sock.exists() {
+        if let Ok(resp) = call_unix(&fwd_sock, method, parameters.clone()) {
+            return Ok(resp);
+        }
+        let _ = fs::remove_file(&fwd_sock);
+    }
+
     let mut cmd = Command::new("adb");
     if let Some(s) = serial {
         if !s.is_empty() {
             cmd.args(["-s", s]);
         }
     }
-    cmd.args([
-        "exec-out",
-        "/data/local/tmp/breezeway",
-        "stdio",
-        "--once",
-    ]);
-    let label = match serial {
-        Some(s) if !s.is_empty() => format!("adb:{s}"),
-        _ => "adb".to_string(),
-    };
-    call_child_varlink(cmd, &label, method, parameters)
+    let out = cmd
+        .args([
+            "forward",
+            &format!("localfilesystem:{}", fwd_sock.display()),
+            "localabstract:org.breezeway.Peer",
+        ])
+        .output()
+        .map_err(|e| format!("run adb forward: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("adb forward failed: {}", stderr.trim()));
+    }
+    call_unix(&fwd_sock, method, parameters)
 }
 
 /// Unified peer RPC dispatcher: routes `adb:<serial>` over USB ADB and everything else over

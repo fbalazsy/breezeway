@@ -22,7 +22,7 @@ fn usage() {
 Usage:
   breezeway daemon [--socket PATH] [--config PATH] [--no-clip-watch]
                                        Run the local Varlink daemon
-  breezeway status                     Local device info & online peers (Tailscale + USB)
+  breezeway status [--json]            Local device info & online peers (Tailscale + USB)
   breezeway peers [--probe]            List peers (parallel live probe with --probe)
   breezeway send <file|url> <peer>     Send a file (Taildrop/ADB/scp) or open a URL on <peer>
   breezeway notify <peer> <title> [body]
@@ -32,11 +32,18 @@ Usage:
   breezeway resume <peer>              Open <peer>'s active resumable URI locally
   breezeway resume publish <uri> [title]
                                        Publish a resumable URI on this device
+  breezeway apps <peer>                List Android apps / Hyprland windows on <peer>
+  breezeway launch <peer> <app_id>     Launch an Android app or desktop app on <peer>
+  breezeway stop <peer> <app_id>       Force-stop an app / close window on <peer>
+  breezeway shot <peer> [out.png]      Capture screenshot from <peer> over Varlink
+  breezeway input <peer> <tap|swipe|text|key> ...
+                                       Send touch/key/text input to <peer>
+  breezeway exec <peer> <command>      Execute a command on <peer> (bidirectional agent control)
   breezeway mirror <peer> [on|off]     Toggle omamobile-mirror on <peer> & launch viewer
   breezeway hotspot <peer> <on|off>    Toggle NetworkManager hotspot on <peer>
   breezeway camera <peer> <on|off>     Toggle PipeWire camera stream on <peer>
   breezeway bench <peer> [N]           Measure live Varlink RPC latency (default 5 rounds)
-  breezeway stdio                      Bridge stdin/stdout to local Varlink socket"
+  breezeway stdio [--once]             Bridge stdin/stdout to local Varlink socket"
     );
 }
 
@@ -175,7 +182,7 @@ fn format_battery(info: &DeviceInfo) -> String {
     }
 }
 
-fn cmd_status(cfg: &BreezewayConfig) -> Result<(), String> {
+fn cmd_status(cfg: &BreezewayConfig, as_json: bool) -> Result<(), String> {
     let sock = default_socket_path();
     let (daemon_up, info) = match call_unix(&sock, "org.breezeway.Peer.GetInfo", json!({})) {
         Ok(resp) if resp.error.is_none() => {
@@ -190,6 +197,70 @@ fn cmd_status(cfg: &BreezewayConfig) -> Result<(), String> {
         _ => (false, system::read_device_info(cfg, None)),
     };
 
+    let peers = discover_all_peers();
+    if as_json {
+        let visible: Vec<_> = peers.iter().filter(|p| !p.is_self).collect();
+        let peer_rows: Vec<Value> = thread::scope(|s| {
+            let handles: Vec<_> = visible
+                .iter()
+                .map(|p| {
+                    let target = resolve_peer_target(&p.hostname, &peers);
+                    s.spawn(move || {
+                        let (connected, latency_ms, remote_info) =
+                            if p.online && cfg.is_peer_allowed(&p.hostname) {
+                                let t0 = Instant::now();
+                                match call_peer(
+                                    &target,
+                                    cfg,
+                                    "org.breezeway.Peer.GetInfo",
+                                    json!({}),
+                                ) {
+                                    Ok(resp) if resp.error.is_none() => {
+                                        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                                        let ri = resp
+                                            .parameters
+                                            .and_then(|v| v.get("info").cloned())
+                                            .and_then(|v| serde_json::from_value::<DeviceInfo>(v).ok());
+                                        (true, Some((ms * 10.0).round() / 10.0), ri)
+                                    }
+                                    _ => (false, None, None),
+                                }
+                            } else {
+                                (false, None, None)
+                            };
+                        let via = match p.transport {
+                            PeerTransport::Tailscale => "tailscale",
+                            PeerTransport::UsbAdb => "usb-adb",
+                        };
+                        json!({
+                            "hostname": p.hostname,
+                            "target": target,
+                            "os": p.os,
+                            "address": p.address,
+                            "via": via,
+                            "online": p.online,
+                            "connected": connected,
+                            "latency_ms": latency_ms,
+                            "info": remote_info,
+                        })
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().ok())
+                .collect()
+        });
+        let doc = json!({
+            "daemon_running": daemon_up,
+            "socket": sock.display().to_string(),
+            "local": info,
+            "peers": peer_rows,
+        });
+        println!("{}", serde_json::to_string(&doc).unwrap_or_default());
+        return Ok(());
+    }
+
     println!("Device:       {} ({})", info.name, info.role);
     println!("Power:        {}", format_battery(&info));
     println!("Daemon:       {}", if daemon_up { "running" } else { "stopped" });
@@ -199,7 +270,6 @@ fn cmd_status(cfg: &BreezewayConfig) -> Result<(), String> {
         println!("Activity:     {} — {}", act.title, act.uri);
     }
 
-    let peers = discover_all_peers();
     let online: Vec<_> = peers.iter().filter(|p| !p.is_self && p.online).collect();
     println!("Online peers: {}", online.len());
     for p in online {
@@ -588,6 +658,139 @@ fn cmd_camera(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<
     Ok(())
 }
 
+fn cmd_apps(cfg: &BreezewayConfig, peer_query: &str) -> Result<(), String> {
+    let peers = discover_all_peers();
+    let target = resolve_peer_target(peer_query, &peers);
+    let resp = call_peer(&target, cfg, "org.breezeway.Peer.ListApps", json!({}))?;
+    if let Some(err) = resp.error {
+        return Err(format!("ListApps failed: {err}"));
+    }
+    let apps = resp
+        .parameters
+        .and_then(|v| v.get("apps").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    for a in apps {
+        let id = a.get("id").and_then(Value::as_str).unwrap_or("");
+        let kind = a.get("kind").and_then(Value::as_str).unwrap_or("");
+        let name = a.get("name").and_then(Value::as_str).unwrap_or("");
+        if writeln!(stdout, "{:<10} {:<44} {}", kind, id, name).is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn cmd_launch(cfg: &BreezewayConfig, peer_query: &str, app_id: &str) -> Result<(), String> {
+    let peers = discover_all_peers();
+    let target = resolve_peer_target(peer_query, &peers);
+    let resp = call_peer(
+        &target,
+        cfg,
+        "org.breezeway.Peer.LaunchApp",
+        json!({ "app_id": app_id }),
+    )?;
+    if let Some(err) = resp.error {
+        return Err(format!("LaunchApp failed: {err}"));
+    }
+    println!("Launched {app_id} on {peer_query}");
+    Ok(())
+}
+
+fn cmd_stop(cfg: &BreezewayConfig, peer_query: &str, app_id: &str) -> Result<(), String> {
+    let peers = discover_all_peers();
+    let target = resolve_peer_target(peer_query, &peers);
+    let resp = call_peer(
+        &target,
+        cfg,
+        "org.breezeway.Peer.StopApp",
+        json!({ "app_id": app_id }),
+    )?;
+    if let Some(err) = resp.error {
+        return Err(format!("StopApp failed: {err}"));
+    }
+    println!("Stopped {app_id} on {peer_query}");
+    Ok(())
+}
+
+fn cmd_shot(cfg: &BreezewayConfig, peer_query: &str, out_path: &str) -> Result<(), String> {
+    let peers = discover_all_peers();
+    let target = resolve_peer_target(peer_query, &peers);
+    let resp = call_peer(&target, cfg, "org.breezeway.Peer.ScreenShot", json!({}))?;
+    if let Some(err) = resp.error {
+        return Err(format!("ScreenShot failed: {err}"));
+    }
+    let b64 = resp
+        .parameters
+        .and_then(|v| v.get("png_base64").and_then(Value::as_str).map(String::from))
+        .ok_or_else(|| "missing png_base64".to_string())?;
+    let bytes = BASE64
+        .decode(b64)
+        .map_err(|e| format!("decode png_base64: {e}"))?;
+    std::fs::write(out_path, &bytes).map_err(|e| format!("write {out_path}: {e}"))?;
+    println!("Saved {} ({} bytes) from {peer_query}", out_path, bytes.len());
+    Ok(())
+}
+
+fn cmd_input(cfg: &BreezewayConfig, args: &[String]) -> Result<(), String> {
+    if args.len() < 2 {
+        return Err("usage: breezeway input <peer> <tap x y | swipe x y x2 y2 | text str | key code>".into());
+    }
+    let peer_query = &args[0];
+    let kind = args[1].as_str();
+    let params = match kind {
+        "tap" if args.len() >= 4 => json!({
+            "kind": "tap",
+            "x": args[2].parse::<i64>().map_err(|_| "bad x")?,
+            "y": args[3].parse::<i64>().map_err(|_| "bad y")?,
+        }),
+        "swipe" if args.len() >= 6 => json!({
+            "kind": "swipe",
+            "x": args[2].parse::<i64>().map_err(|_| "bad x")?,
+            "y": args[3].parse::<i64>().map_err(|_| "bad y")?,
+            "x2": args[4].parse::<i64>().map_err(|_| "bad x2")?,
+            "y2": args[5].parse::<i64>().map_err(|_| "bad y2")?,
+        }),
+        "text" if args.len() >= 3 => json!({ "kind": "text", "text": args[2..].join(" ") }),
+        "key" if args.len() >= 3 => json!({ "kind": "key", "key": args[2] }),
+        _ => return Err("usage: breezeway input <peer> <tap x y | swipe x y x2 y2 | text str | key code>".into()),
+    };
+    let peers = discover_all_peers();
+    let target = resolve_peer_target(peer_query, &peers);
+    let resp = call_peer(&target, cfg, "org.breezeway.Peer.InputAction", params)?;
+    if let Some(err) = resp.error {
+        return Err(format!("InputAction failed: {err}"));
+    }
+    Ok(())
+}
+
+fn cmd_exec(cfg: &BreezewayConfig, peer_query: &str, command: &str) -> Result<(), String> {
+    let peers = discover_all_peers();
+    let target = resolve_peer_target(peer_query, &peers);
+    let resp = call_peer(
+        &target,
+        cfg,
+        "org.breezeway.Peer.Exec",
+        json!({ "command": command }),
+    )?;
+    if let Some(err) = resp.error {
+        return Err(format!("Exec failed: {err}"));
+    }
+    let p = resp.parameters.unwrap_or(Value::Null);
+    if let Some(out) = p.get("stdout").and_then(Value::as_str) {
+        print!("{out}");
+    }
+    if let Some(err) = p.get("stderr").and_then(Value::as_str) {
+        eprint!("{err}");
+    }
+    let code = p.get("exit_code").and_then(Value::as_i64).unwrap_or(0);
+    if code != 0 {
+        std::process::exit(code as i32);
+    }
+    Ok(())
+}
+
 fn cmd_bench(cfg: &BreezewayConfig, peer_query: &str, rounds: usize) -> Result<(), String> {
     let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
@@ -618,8 +821,48 @@ fn main() {
     let cfg = BreezewayConfig::load(None);
     let res = match args[0].as_str() {
         "daemon" => cmd_daemon(&args[1..]),
-        "status" => cmd_status(&cfg),
+        "status" => cmd_status(&cfg, args.iter().any(|a| a == "--json")),
         "peers" => cmd_peers(&cfg, args.iter().any(|a| a == "--probe")),
+        "apps" => {
+            if args.len() < 2 {
+                Err("usage: breezeway apps <peer>".into())
+            } else {
+                cmd_apps(&cfg, &args[1])
+            }
+        }
+        "launch" => {
+            if args.len() < 3 {
+                Err("usage: breezeway launch <peer> <app_id>".into())
+            } else {
+                cmd_launch(&cfg, &args[1], &args[2])
+            }
+        }
+        "stop" => {
+            if args.len() < 3 {
+                Err("usage: breezeway stop <peer> <app_id>".into())
+            } else {
+                cmd_stop(&cfg, &args[1], &args[2])
+            }
+        }
+        "shot" => {
+            if args.len() < 2 {
+                Err("usage: breezeway shot <peer> [out.png]".into())
+            } else {
+                let out = args
+                    .get(2)
+                    .map(String::as_str)
+                    .unwrap_or("/tmp/breezeway-shot.png");
+                cmd_shot(&cfg, &args[1], out)
+            }
+        }
+        "input" => cmd_input(&cfg, &args[1..]),
+        "exec" => {
+            if args.len() < 3 {
+                Err("usage: breezeway exec <peer> <command>".into())
+            } else {
+                cmd_exec(&cfg, &args[1], &args[2..].join(" "))
+            }
+        }
         "send" => {
             if args.len() < 3 {
                 Err("usage: breezeway send <file|url> <peer>".into())
