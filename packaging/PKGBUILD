@@ -1,0 +1,39 @@
+# Maintainer: František Balázsy <fbalazsy@users.noreply.github.com>
+pkgname=breezeway
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Vanilla-native continuity between Omarchy desktops and Omamobile phones"
+arch=('x86_64' 'aarch64')
+url="https://github.com/fbalazsy/breezeway"
+license=('MIT')
+depends=('openssh')
+optdepends=(
+  'tailscale: automatic peer discovery and Taildrop file transfers'
+  'wl-clipboard: Wayland shared clipboard'
+  'libnotify: desktop notification delivery'
+  'xdg-utils: opening shared links'
+  'networkmanager: remote hotspot toggling'
+  'omamobile-mirror: phone screen mirroring'
+  'pipewire: phone camera streaming'
+)
+makedepends=('cargo')
+
+build() {
+  cd "$startdir/.."
+  cargo build --release --locked
+}
+
+check() {
+  cd "$startdir/.."
+  cargo test --locked
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 target/release/breezeway "$pkgdir/usr/bin/breezeway"
+  install -Dm644 spec/org.breezeway.Peer.varlink "$pkgdir/usr/share/breezeway/org.breezeway.Peer.varlink"
+  sed 's|/usr/local/bin/breezeway|/usr/bin/breezeway|g' systemd/breezeway.service \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/breezeway.service"
+  install -Dm644 packaging/config.example.toml "$pkgdir/usr/share/breezeway/config.example.toml"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

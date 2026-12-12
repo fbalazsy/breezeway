@@ -1,0 +1,15 @@
+[Unit]
+Description=Breezeway continuity Varlink daemon
+Documentation=https://github.com/fbalazsy/breezeway
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/breezeway daemon
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical-session.target

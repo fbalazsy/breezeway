@@ -1,0 +1,49 @@
+# Canonical Varlink interface for Breezeway (org.breezeway.Peer)
+interface org.breezeway.Peer
+
+type DeviceRole (desktop, laptop, phone)
+
+type DeviceInfo (
+    id: string,
+    name: string,
+    role: DeviceRole,
+    battery_percent: ?int,
+    charging: ?bool,
+    signal_percent: ?int,
+    capabilities: []string,
+    activity: ?Activity
+)
+
+type ClipboardEntry (
+    id: string,
+    origin: string,
+    mime_types: []string,
+    sha256: string,
+    size_bytes: int,
+    ttl_seconds: int,
+    inline_utf8: ?string,
+    sensitive: bool
+)
+
+type Activity (
+    id: string,
+    origin: string,
+    app_id: string,
+    title: string,
+    uri: string
+)
+
+method GetInfo() -> (info: DeviceInfo)
+method AnnounceClipboard(entry: ClipboardEntry) -> (accepted: bool, reason: ?string)
+method FetchClipboard(id: string, mime_type: string) -> (data_base64: string)
+method PushNotification(app: string, summary: string, body: string, id: string) -> ()
+method PublishActivity(activity: ?Activity) -> ()
+method OpenUri(uri: string) -> ()
+method SetMirror(enabled: bool) -> (endpoint: ?string)
+method SetHotspot(enabled: bool) -> (active: bool, ssid: ?string)
+method SetCamera(enabled: bool) -> (endpoint: ?string)
+
+error InvalidParameter (parameter: string)
+error FeatureDisabled (feature: string)
+error NotFound (id: string)
+error CommandFailed (message: string)

@@ -1,0 +1,23 @@
+# Example ~/.config/breezeway/config.toml
+
+# Optional explicit device display name (defaults to hostname)
+# device_name = "my-laptop"
+
+# Optional role override: "desktop" | "laptop" | "phone" (auto-detected if omitted)
+# role = "laptop"
+
+clipboard = true
+notifications = true
+mirror = true
+hotspot = true
+camera = true
+
+clipboard_ttl_seconds = 120
+clipboard_max_inline_bytes = 65536
+
+# Empty = allow all online peers on your Tailscale tailnet
+allowed_peers = []
+
+# Optional SSH user / port override when talking to peers
+# ssh_user = "omarchy"
+# ssh_port = 22
