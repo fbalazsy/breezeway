@@ -210,6 +210,7 @@ Panel {
         spacing: Style.space(8)
 
         BridgeIcon {
+          Layout.alignment: Qt.AlignVCenter
           size: Style.space(20)
           iconColor: root.foreground
           activeDotColor: root.accent
@@ -218,6 +219,7 @@ Panel {
 
         Column {
           Layout.fillWidth: true
+          Layout.alignment: Qt.AlignVCenter
           spacing: Style.space(1)
 
           Text {
@@ -226,6 +228,7 @@ Panel {
             font.family: root.fontFamily
             font.pixelSize: Style.space(14)
             font.bold: true
+            verticalAlignment: Text.AlignVCenter
           }
 
           Text {
@@ -237,10 +240,12 @@ Panel {
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.space(11)
+            verticalAlignment: Text.AlignVCenter
           }
         }
 
         Rectangle {
+          Layout.alignment: Qt.AlignVCenter
           width: Style.space(28)
           height: Style.space(28)
           radius: Style.space(6)
@@ -252,6 +257,7 @@ Panel {
             color: root.refreshing ? root.accent : root.foreground
             font.family: root.fontFamily
             font.pixelSize: Style.space(14)
+            verticalAlignment: Text.AlignVCenter
           }
 
           MouseArea {
@@ -263,6 +269,7 @@ Panel {
         }
 
         Rectangle {
+          Layout.alignment: Qt.AlignVCenter
           width: Style.space(48)
           height: Style.space(24)
           radius: Style.space(12)
@@ -275,6 +282,7 @@ Panel {
             font.family: root.fontFamily
             font.pixelSize: Style.space(10)
             font.bold: true
+            verticalAlignment: Text.AlignVCenter
           }
 
           MouseArea {
@@ -311,6 +319,7 @@ Panel {
             spacing: Style.space(6)
 
             Rectangle {
+              Layout.alignment: Qt.AlignVCenter
               width: Style.space(8)
               height: Style.space(8)
               radius: Style.space(4)
@@ -319,14 +328,17 @@ Panel {
 
             Text {
               Layout.fillWidth: true
+              Layout.alignment: Qt.AlignVCenter
               text: root.activePeer ? root.activePeer.hostname : ""
               color: root.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.space(13)
               font.bold: true
+              verticalAlignment: Text.AlignVCenter
             }
 
             Text {
+              Layout.alignment: Qt.AlignVCenter
               text: {
                 if (!root.activePeer) return ""
                 if (root.activePeer.via === "usb-adb") {
@@ -337,37 +349,70 @@ Panel {
               color: root.accent
               font.family: root.fontFamily
               font.pixelSize: Style.space(10)
+              verticalAlignment: Text.AlignVCenter
             }
           }
 
           // Live stats strip: Power | RTT | Role
           RowLayout {
             width: parent.width
-            spacing: Style.space(12)
+            spacing: Style.space(14)
 
-            Text {
-              text: {
-                if (!root.activePeer || !root.activePeer.info) return "󰁹 —"
-                var b = root.activePeer.info.battery_percent
-                var ch = root.activePeer.info.charging ? " ⚡" : ""
-                return b !== null ? ("󰁹 " + b + "%" + ch) : "󰚥 AC"
+            Row {
+              Layout.alignment: Qt.AlignVCenter
+              spacing: Style.space(5)
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: (root.activePeer && root.activePeer.info && root.activePeer.info.charging) ? "󰂄" : "󰁹"
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.space(13)
+                verticalAlignment: Text.AlignVCenter
               }
-              color: root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.space(12)
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: {
+                  if (!root.activePeer || !root.activePeer.info) return "—"
+                  var b = root.activePeer.info.battery_percent
+                  return b !== null ? (b + "%") : "AC"
+                }
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.space(12)
+                verticalAlignment: Text.AlignVCenter
+              }
             }
 
-            Text {
-              text: (root.activePeer && root.activePeer.latency_ms !== null)
-                ? ("󰓅 " + root.activePeer.latency_ms + " ms")
-                : "󰓅 —"
-              color: root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.space(12)
+            Row {
+              Layout.alignment: Qt.AlignVCenter
+              spacing: Style.space(5)
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "󰓅"
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.space(13)
+                verticalAlignment: Text.AlignVCenter
+              }
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: (root.activePeer && root.activePeer.latency_ms !== null)
+                  ? (root.activePeer.latency_ms + " ms")
+                  : "—"
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.space(12)
+                verticalAlignment: Text.AlignVCenter
+              }
             }
 
             Text {
               Layout.fillWidth: true
+              Layout.alignment: Qt.AlignVCenter
               horizontalAlignment: Text.AlignRight
               text: (root.activePeer && root.activePeer.info)
                 ? root.activePeer.info.role
@@ -375,6 +420,7 @@ Panel {
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.space(11)
+              verticalAlignment: Text.AlignVCenter
             }
           }
 
@@ -453,17 +499,21 @@ Panel {
               spacing: Style.space(6)
 
               Text {
+                anchors.verticalCenter: parent.verticalCenter
                 text: modelData.icon
                 color: root.accent
                 font.family: root.fontFamily
                 font.pixelSize: Style.space(14)
+                verticalAlignment: Text.AlignVCenter
               }
 
               Text {
+                anchors.verticalCenter: parent.verticalCenter
                 text: modelData.label
                 color: root.foreground
                 font.family: root.fontFamily
                 font.pixelSize: Style.space(11)
+                verticalAlignment: Text.AlignVCenter
               }
             }
 
@@ -528,6 +578,7 @@ Panel {
               spacing: Style.space(8)
 
               Rectangle {
+                Layout.alignment: Qt.AlignVCenter
                 width: Style.space(7)
                 height: Style.space(7)
                 radius: Style.space(4)
@@ -536,15 +587,18 @@ Panel {
 
               Text {
                 Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
                 elide: Text.ElideRight
                 text: modelData.hostname
                 color: modelData.online ? root.foreground : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.space(12)
                 font.bold: isSelected
+                verticalAlignment: Text.AlignVCenter
               }
 
               Text {
+                Layout.alignment: Qt.AlignVCenter
                 text: {
                   if (modelData.connected && modelData.info) {
                     var pwr = modelData.info.battery_percent !== null ? (modelData.info.battery_percent + "% · ") : ""
@@ -556,6 +610,7 @@ Panel {
                 color: modelData.connected ? root.accent : root.dim
                 font.family: root.fontFamily
                 font.pixelSize: Style.space(11)
+                verticalAlignment: Text.AlignVCenter
               }
             }
 
