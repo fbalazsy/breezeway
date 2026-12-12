@@ -14,13 +14,18 @@ pub struct BreezewayConfig {
     pub hotspot: bool,
     pub camera: bool,
     pub clipboard_ttl_seconds: u64,
-    pub clipboard_max_inline_bytes: usize,
+    /// Items <= this threshold are pushed inline in AnnounceClipboard (1 roundtrip);
+    /// larger items advertise metadata only and are fetched lazily via FetchClipboard.
+    pub clipboard_inline_threshold_bytes: usize,
+    pub clipboard_max_bytes: usize,
     /// Optional peer hostname allowlist; empty means all online peers on your Tailscale tailnet.
     pub allowed_peers: Vec<String>,
     /// Optional SSH username override when connecting to peers.
     pub ssh_user: Option<String>,
     /// Optional SSH port override (e.g. 2222 for phone rootfs sshd).
     pub ssh_port: Option<u16>,
+    /// Keep multiplexed OpenSSH ControlMaster sockets warm for low-latency RPCs.
+    pub ssh_control_persist_seconds: u64,
 }
 
 impl Default for BreezewayConfig {
@@ -34,10 +39,12 @@ impl Default for BreezewayConfig {
             hotspot: true,
             camera: true,
             clipboard_ttl_seconds: 120,
-            clipboard_max_inline_bytes: 64 * 1024,
+            clipboard_inline_threshold_bytes: 4 * 1024,
+            clipboard_max_bytes: 4 * 1024 * 1024,
             allowed_peers: Vec::new(),
             ssh_user: None,
             ssh_port: None,
+            ssh_control_persist_seconds: 600,
         }
     }
 }
@@ -76,14 +83,23 @@ impl BreezewayConfig {
     }
 }
 
+pub fn runtime_dir() -> PathBuf {
+    if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
+        if !rt.is_empty() {
+            return PathBuf::from(rt).join("breezeway");
+        }
+    }
+    if Path::new("/data/local/tmp").is_dir() {
+        return PathBuf::from("/data/local/tmp/breezeway-run");
+    }
+    PathBuf::from("/tmp/breezeway")
+}
+
 pub fn default_socket_path() -> PathBuf {
     if let Ok(p) = std::env::var("BREEZEWAY_SOCKET") {
         if !p.is_empty() {
             return PathBuf::from(p);
         }
     }
-    let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(runtime)
-        .join("breezeway")
-        .join("org.breezeway.Peer")
+    runtime_dir().join("org.breezeway.Peer")
 }

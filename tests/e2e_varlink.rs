@@ -1,7 +1,7 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use breezeway::config::BreezewayConfig;
-use breezeway::peers::{parse_tailscale_status_json, resolve_peer_target};
+use breezeway::peers::{parse_adb_devices_output, parse_tailscale_status_json, resolve_peer_target};
 use breezeway::protocol::{Activity, ClipboardEntry, DeviceInfo};
 use breezeway::server::{cleanup_socket, BreezewayServer};
 use breezeway::system::{is_safe_uri, is_sensitive_mime, sha256_hex};
@@ -196,4 +196,11 @@ fn tailscale_status_parsing_and_security_helpers() {
     assert!(!is_sensitive_mime(&["text/plain;charset=utf-8".into()]));
     assert!(is_safe_uri("https://omarchy.org/docs"));
     assert!(!is_safe_uri("file:///etc/passwd"));
+
+    let adb_raw = "List of devices attached\n71846c09               device usb:1-1 product:PongEEA model:A065 device:Pong transport_id:4\n";
+    let adb_peers = parse_adb_devices_output(adb_raw);
+    assert_eq!(adb_peers.len(), 1);
+    assert_eq!(adb_peers[0].hostname, "Pong");
+    assert_eq!(resolve_peer_target("pong", &adb_peers), "adb:71846c09");
+    assert_eq!(resolve_peer_target("usb", &adb_peers), "adb:71846c09");
 }

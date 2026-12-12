@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::io::BufReader;
+use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::{SocketAddr as UnixSocketAddr, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -79,10 +80,19 @@ impl BreezewayServer {
         if self.socket_path.exists() {
             let _ = fs::remove_file(&self.socket_path);
         }
-        let listener = UnixListener::bind(&self.socket_path)
-            .map_err(|e| format!("bind {}: {e}", self.socket_path.display()))?;
-        let _ = fs::set_permissions(&self.socket_path, fs::Permissions::from_mode(0o600));
-        Ok(listener)
+        match UnixListener::bind(&self.socket_path) {
+            Ok(listener) => {
+                let _ = fs::set_permissions(&self.socket_path, fs::Permissions::from_mode(0o600));
+                Ok(listener)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let addr = UnixSocketAddr::from_abstract_name(b"org.breezeway.Peer")
+                    .map_err(|ae| format!("abstract socket addr: {ae}"))?;
+                UnixListener::bind_addr(&addr)
+                    .map_err(|be| format!("bind @org.breezeway.Peer: {be}"))
+            }
+            Err(e) => Err(format!("bind {}: {e}", self.socket_path.display())),
+        }
     }
 
     pub fn serve(&self, listener: UnixListener) -> Result<(), String> {
@@ -171,7 +181,7 @@ pub fn dispatch_request(
                 }));
             }
             if let Some(ref text) = entry.inline_utf8 {
-                if text.len() > cfg.clipboard_max_inline_bytes {
+                if text.len() > cfg.clipboard_max_bytes {
                     return VarlinkResponse::ok(json!({
                         "accepted": false,
                         "reason": "inline payload exceeds max size"

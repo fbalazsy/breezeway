@@ -1,9 +1,11 @@
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use breezeway::config::{default_socket_path, BreezewayConfig};
-use breezeway::peers::{discover_tailscale_peers, resolve_peer_target};
+use breezeway::peers::{discover_all_peers, resolve_peer_target, PeerTransport};
 use breezeway::protocol::{Activity, ClipboardEntry, DeviceInfo};
 use breezeway::server::{BreezewayServer, BreezewayState};
 use breezeway::system;
-use breezeway::transport::{bridge_stdio, call_ssh, call_unix};
+use breezeway::transport::{bridge_stdio, call_peer, call_unix};
 use serde_json::{json, Value};
 use std::env;
 use std::io::{BufRead, BufReader};
@@ -11,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 fn usage() {
     println!(
@@ -20,18 +22,20 @@ fn usage() {
 Usage:
   breezeway daemon [--socket PATH] [--config PATH] [--no-clip-watch]
                                        Run the local Varlink daemon
-  breezeway status                     Local device info & online peers
-  breezeway peers [--probe]            List Tailscale peers (optionally probe over SSH)
-  breezeway send <file|url> <peer>     Send a file (Taildrop/scp) or open a URL on <peer>
+  breezeway status                     Local device info & online peers (Tailscale + USB)
+  breezeway peers [--probe]            List peers (parallel live probe with --probe)
+  breezeway send <file|url> <peer>     Send a file (Taildrop/ADB/scp) or open a URL on <peer>
   breezeway notify <peer> <title> [body]
-                                       Deliver a desktop notification to <peer>
-  breezeway clip push <peer>           Push Wayland clipboard to <peer> (skips sensitive)
+                                       Deliver a native notification to <peer>
+  breezeway clip push <peer>           Push Wayland clipboard (inline <=4KiB, lazy metadata >4KiB)
+  breezeway clip pull <peer> <id>      Fetch a cached clipboard entry from <peer>
   breezeway resume <peer>              Open <peer>'s active resumable URI locally
   breezeway resume publish <uri> [title]
                                        Publish a resumable URI on this device
   breezeway mirror <peer> [on|off]     Toggle omamobile-mirror on <peer> & launch viewer
   breezeway hotspot <peer> <on|off>    Toggle NetworkManager hotspot on <peer>
   breezeway camera <peer> <on|off>     Toggle PipeWire camera stream on <peer>
+  breezeway bench <peer> [N]           Measure live Varlink RPC latency (default 5 rounds)
   breezeway stdio                      Bridge stdin/stdout to local Varlink socket"
     );
 }
@@ -71,10 +75,20 @@ fn spawn_clipboard_watcher(cfg: Arc<BreezewayConfig>, state: Arc<Mutex<Breezeway
             let Ok(text) = system::wl_read_text() else {
                 continue;
             };
-            if text.is_empty() || text.len() > cfg.clipboard_max_inline_bytes {
+            if text.is_empty() || text.len() > cfg.clipboard_max_bytes {
                 continue;
             }
             let digest = system::sha256_hex(text.as_bytes());
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let id = format!("{origin}-{ts}");
+            let inline_utf8 = if text.len() <= cfg.clipboard_inline_threshold_bytes {
+                Some(text.clone())
+            } else {
+                None
+            };
             {
                 let mut st = state.lock().unwrap();
                 if st.last_clip_sha256.as_deref() == Some(digest.as_str()) {
@@ -82,38 +96,39 @@ fn spawn_clipboard_watcher(cfg: Arc<BreezewayConfig>, state: Arc<Mutex<Breezeway
                 }
                 st.last_clip_sha256 = Some(digest.clone());
                 st.last_clip_origin = Some(origin.clone());
+                st.store_clip(id.clone(), text.as_bytes().to_vec(), cfg.clipboard_ttl_seconds);
             }
 
-            let Ok(peers) = discover_tailscale_peers() else {
-                continue;
-            };
-            let ts = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+            let peers = discover_all_peers();
             let entry = ClipboardEntry {
-                id: format!("{origin}-{ts}"),
+                id,
                 origin: origin.clone(),
                 mime_types: mimes,
                 sha256: digest,
                 size_bytes: text.len(),
                 ttl_seconds: cfg.clipboard_ttl_seconds,
-                inline_utf8: Some(text),
+                inline_utf8,
                 sensitive: false,
             };
-            for peer in peers.iter().filter(|p| !p.is_self && p.online) {
-                if !cfg.is_peer_allowed(&peer.hostname) {
-                    continue;
+            let targets: Vec<String> = peers
+                .iter()
+                .filter(|p| !p.is_self && p.online && cfg.is_peer_allowed(&p.hostname))
+                .map(|p| resolve_peer_target(&p.hostname, &peers))
+                .collect();
+            thread::scope(|s| {
+                for target in &targets {
+                    let entry_ref = &entry;
+                    let cfg_ref = &cfg;
+                    s.spawn(move || {
+                        let _ = call_peer(
+                            target,
+                            cfg_ref,
+                            "org.breezeway.Peer.AnnounceClipboard",
+                            json!({ "entry": entry_ref }),
+                        );
+                    });
                 }
-                let target = resolve_peer_target(&peer.hostname, &peers);
-                let _ = call_ssh(
-                    &target,
-                    cfg.ssh_user.as_deref(),
-                    cfg.ssh_port,
-                    "org.breezeway.Peer.AnnounceClipboard",
-                    json!({ "entry": entry }),
-                );
-            }
+            });
         }
     });
 }
@@ -184,75 +199,83 @@ fn cmd_status(cfg: &BreezewayConfig) -> Result<(), String> {
         println!("Activity:     {} — {}", act.title, act.uri);
     }
 
-    match discover_tailscale_peers() {
-        Ok(peers) => {
-            let online: Vec<_> = peers.iter().filter(|p| !p.is_self && p.online).collect();
-            println!("Online peers: {}", online.len());
-            for p in online {
-                println!("  - {} ({}, {})", p.hostname, p.os, p.ip);
-            }
-        }
-        Err(e) => println!("Tailscale:    unavailable ({e})"),
+    let peers = discover_all_peers();
+    let online: Vec<_> = peers.iter().filter(|p| !p.is_self && p.online).collect();
+    println!("Online peers: {}", online.len());
+    for p in online {
+        let via = match p.transport {
+            PeerTransport::Tailscale => "tailscale",
+            PeerTransport::UsbAdb => "usb-adb",
+        };
+        println!("  - {} ({}, {}, via {})", p.hostname, p.os, p.address, via);
     }
     Ok(())
 }
 
 fn cmd_peers(cfg: &BreezewayConfig, probe: bool) -> Result<(), String> {
-    let peers = discover_tailscale_peers()?;
+    let peers = discover_all_peers();
+    let visible: Vec<_> = peers.iter().filter(|p| !p.is_self).collect();
+
+    let results: Vec<String> = if probe {
+        thread::scope(|s| {
+            let handles: Vec<_> = visible
+                .iter()
+                .map(|p| {
+                    let target = resolve_peer_target(&p.hostname, &peers);
+                    let online = p.online;
+                    let allowed = cfg.is_peer_allowed(&p.hostname);
+                    s.spawn(move || {
+                        if !online || !allowed {
+                            return "-".to_string();
+                        }
+                        let t0 = Instant::now();
+                        match call_peer(&target, cfg, "org.breezeway.Peer.GetInfo", json!({})) {
+                            Ok(resp) if resp.error.is_none() => {
+                                let ms = t0.elapsed().as_millis();
+                                if let Some(info) = resp
+                                    .parameters
+                                    .and_then(|v| v.get("info").cloned())
+                                    .and_then(|v| serde_json::from_value::<DeviceInfo>(v).ok())
+                                {
+                                    format!("{} · {} ({ms}ms)", info.role, format_battery(&info))
+                                } else {
+                                    format!("ready ({ms}ms)")
+                                }
+                            }
+                            _ => "-".to_string(),
+                        }
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| "-".into()))
+                .collect()
+        })
+    } else {
+        vec!["-".to_string(); visible.len()]
+    };
+
     println!(
-        "{:<18} {:<10} {:<8} {:<16} {}",
-        "PEER", "OS", "STATE", "IP", "BREEZEWAY"
+        "{:<18} {:<10} {:<8} {:<18} {}",
+        "PEER", "OS", "STATE", "ADDRESS", "BREEZEWAY"
     );
-    for p in &peers {
-        if p.is_self {
-            continue;
-        }
+    for (p, bw_col) in visible.iter().zip(results.iter()) {
         let state = if p.online { "online" } else { "offline" };
-        let bw_col = if probe && p.online && cfg.is_peer_allowed(&p.hostname) {
-            let target = resolve_peer_target(&p.hostname, &peers);
-            match call_ssh(
-                &target,
-                cfg.ssh_user.as_deref(),
-                cfg.ssh_port,
-                "org.breezeway.Peer.GetInfo",
-                json!({}),
-            ) {
-                Ok(resp) if resp.error.is_none() => {
-                    if let Some(info) = resp
-                        .parameters
-                        .and_then(|v| v.get("info").cloned())
-                        .and_then(|v| serde_json::from_value::<DeviceInfo>(v).ok())
-                    {
-                        format!("{} · {}", info.role, format_battery(&info))
-                    } else {
-                        "ready".into()
-                    }
-                }
-                _ => "-".into(),
-            }
-        } else {
-            "-".into()
-        };
         println!(
-            "{:<18} {:<10} {:<8} {:<16} {}",
-            p.hostname, p.os, state, p.ip, bw_col
+            "{:<18} {:<10} {:<8} {:<18} {}",
+            p.hostname, p.os, state, p.address, bw_col
         );
     }
     Ok(())
 }
 
 fn cmd_send(cfg: &BreezewayConfig, item: &str, peer_query: &str) -> Result<(), String> {
-    let peers = discover_tailscale_peers().unwrap_or_default();
+    let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
 
     if system::is_safe_uri(item) {
-        let resp = call_ssh(
-            &target,
-            cfg.ssh_user.as_deref(),
-            cfg.ssh_port,
-            "org.breezeway.Peer.OpenUri",
-            json!({ "uri": item }),
-        )?;
+        let resp = call_peer(&target, cfg, "org.breezeway.Peer.OpenUri", json!({ "uri": item }))?;
         if let Some(err) = resp.error {
             return Err(format!("peer rejected OpenUri: {err}"));
         }
@@ -263,6 +286,22 @@ fn cmd_send(cfg: &BreezewayConfig, item: &str, peer_query: &str) -> Result<(), S
     let path = Path::new(item);
     if !path.exists() {
         return Err(format!("file not found (and not a supported URI): {item}"));
+    }
+
+    if let Some(serial) = target.strip_prefix("adb:") {
+        let mut cmd = Command::new("adb");
+        if !serial.is_empty() {
+            cmd.args(["-s", serial]);
+        }
+        let status = cmd
+            .args(["push", item, "/sdcard/Download/"])
+            .status()
+            .map_err(|e| format!("run adb push: {e}"))?;
+        if !status.success() {
+            return Err(format!("adb push failed for {}", path.display()));
+        }
+        println!("Sent {} to {peer_query}:/sdcard/Download/ via USB", path.display());
+        return Ok(());
     }
 
     if system::command_exists("tailscale") {
@@ -298,16 +337,15 @@ fn cmd_notify(
     summary: &str,
     body: &str,
 ) -> Result<(), String> {
-    let peers = discover_tailscale_peers().unwrap_or_default();
+    let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let resp = call_ssh(
+    let resp = call_peer(
         &target,
-        cfg.ssh_user.as_deref(),
-        cfg.ssh_port,
+        cfg,
         "org.breezeway.Peer.PushNotification",
         json!({
             "app": format!("Breezeway ({})", system::local_hostname()),
@@ -328,11 +366,11 @@ fn cmd_clip_push(cfg: &BreezewayConfig, peer_query: &str) -> Result<(), String> 
         return Err("refusing to sync sensitive clipboard item".into());
     }
     let text = system::wl_read_text()?;
-    if text.len() > cfg.clipboard_max_inline_bytes {
+    if text.len() > cfg.clipboard_max_bytes {
         return Err(format!(
-            "clipboard item ({} bytes) exceeds inline limit ({} bytes)",
+            "clipboard item ({} bytes) exceeds limit ({} bytes)",
             text.len(),
-            cfg.clipboard_max_inline_bytes
+            cfg.clipboard_max_bytes
         ));
     }
     let origin = system::local_hostname();
@@ -340,29 +378,74 @@ fn cmd_clip_push(cfg: &BreezewayConfig, peer_query: &str) -> Result<(), String> 
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let id = format!("{origin}-{ts}");
+    let inline_utf8 = if text.len() <= cfg.clipboard_inline_threshold_bytes {
+        Some(text.clone())
+    } else {
+        None
+    };
     let entry = ClipboardEntry {
-        id: format!("{origin}-{ts}"),
+        id: id.clone(),
         origin,
         mime_types: mimes,
         sha256: system::sha256_hex(text.as_bytes()),
         size_bytes: text.len(),
         ttl_seconds: cfg.clipboard_ttl_seconds,
-        inline_utf8: Some(text),
+        inline_utf8,
         sensitive: false,
     };
-    let peers = discover_tailscale_peers().unwrap_or_default();
+    let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
-    let resp = call_ssh(
+    let resp = call_peer(
         &target,
-        cfg.ssh_user.as_deref(),
-        cfg.ssh_port,
+        cfg,
         "org.breezeway.Peer.AnnounceClipboard",
         json!({ "entry": entry }),
     )?;
     if let Some(err) = resp.error {
         return Err(format!("AnnounceClipboard failed: {err}"));
     }
-    println!("Pushed clipboard to {peer_query}");
+    let accepted = resp
+        .parameters
+        .as_ref()
+        .and_then(|v| v.get("accepted"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if accepted {
+        println!("Pushed clipboard ({} bytes, id={id}) to {peer_query}", text.len());
+    } else {
+        let reason = resp
+            .parameters
+            .as_ref()
+            .and_then(|v| v.get("reason"))
+            .and_then(Value::as_str)
+            .unwrap_or("skipped");
+        println!("Clipboard not applied on {peer_query}: {reason}");
+    }
+    Ok(())
+}
+
+fn cmd_clip_pull(cfg: &BreezewayConfig, peer_query: &str, id: &str) -> Result<(), String> {
+    let peers = discover_all_peers();
+    let target = resolve_peer_target(peer_query, &peers);
+    let resp = call_peer(
+        &target,
+        cfg,
+        "org.breezeway.Peer.FetchClipboard",
+        json!({ "id": id, "mime_type": "text/plain" }),
+    )?;
+    if let Some(err) = resp.error {
+        return Err(format!("FetchClipboard failed: {err}"));
+    }
+    let b64 = resp
+        .parameters
+        .and_then(|v| v.get("data_base64").and_then(Value::as_str).map(String::from))
+        .ok_or_else(|| "missing data_base64".to_string())?;
+    let bytes = BASE64
+        .decode(b64)
+        .map_err(|e| format!("decode base64: {e}"))?;
+    let text = String::from_utf8_lossy(&bytes);
+    print!("{text}");
     Ok(())
 }
 
@@ -402,15 +485,9 @@ fn cmd_resume(cfg: &BreezewayConfig, args: &[String]) -> Result<(), String> {
     let peer_query = args
         .first()
         .ok_or_else(|| "usage: breezeway resume <peer>".to_string())?;
-    let peers = discover_tailscale_peers().unwrap_or_default();
+    let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
-    let resp = call_ssh(
-        &target,
-        cfg.ssh_user.as_deref(),
-        cfg.ssh_port,
-        "org.breezeway.Peer.GetInfo",
-        json!({}),
-    )?;
+    let resp = call_peer(&target, cfg, "org.breezeway.Peer.GetInfo", json!({}))?;
     if let Some(err) = resp.error {
         return Err(format!("GetInfo failed: {err}"));
     }
@@ -429,12 +506,11 @@ fn cmd_resume(cfg: &BreezewayConfig, args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_mirror(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<(), String> {
-    let peers = discover_tailscale_peers().unwrap_or_default();
+    let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
-    let resp = call_ssh(
+    let resp = call_peer(
         &target,
-        cfg.ssh_user.as_deref(),
-        cfg.ssh_port,
+        cfg,
         "org.breezeway.Peer.SetMirror",
         json!({ "enabled": enabled }),
     )?;
@@ -470,12 +546,11 @@ fn cmd_mirror(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<
 }
 
 fn cmd_hotspot(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<(), String> {
-    let peers = discover_tailscale_peers().unwrap_or_default();
+    let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
-    let resp = call_ssh(
+    let resp = call_peer(
         &target,
-        cfg.ssh_user.as_deref(),
-        cfg.ssh_port,
+        cfg,
         "org.breezeway.Peer.SetHotspot",
         json!({ "enabled": enabled }),
     )?;
@@ -490,12 +565,11 @@ fn cmd_hotspot(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result
 }
 
 fn cmd_camera(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<(), String> {
-    let peers = discover_tailscale_peers().unwrap_or_default();
+    let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
-    let resp = call_ssh(
+    let resp = call_peer(
         &target,
-        cfg.ssh_user.as_deref(),
-        cfg.ssh_port,
+        cfg,
         "org.breezeway.Peer.SetCamera",
         json!({ "enabled": enabled }),
     )?;
@@ -511,6 +585,26 @@ fn cmd_camera(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<
     } else {
         println!("Camera disabled on {peer_query}");
     }
+    Ok(())
+}
+
+fn cmd_bench(cfg: &BreezewayConfig, peer_query: &str, rounds: usize) -> Result<(), String> {
+    let peers = discover_all_peers();
+    let target = resolve_peer_target(peer_query, &peers);
+    let mut times = Vec::with_capacity(rounds);
+    for i in 1..=rounds {
+        let t0 = Instant::now();
+        let resp = call_peer(&target, cfg, "org.breezeway.Peer.GetInfo", json!({}))?;
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        if let Some(err) = resp.error {
+            return Err(format!("round {i} failed: {err}"));
+        }
+        times.push(ms);
+        println!("round {i}/{rounds}: {ms:.1} ms");
+    }
+    let avg = times.iter().sum::<f64>() / times.len().max(1) as f64;
+    let min = times.iter().copied().fold(f64::INFINITY, f64::min);
+    println!("summary ({target}): min={min:.1} ms avg={avg:.1} ms");
     Ok(())
 }
 
@@ -541,13 +635,11 @@ fn main() {
                 cmd_notify(&cfg, &args[1], &args[2], body)
             }
         }
-        "clip" => {
-            if args.get(1).map(String::as_str) == Some("push") && args.len() >= 3 {
-                cmd_clip_push(&cfg, &args[2])
-            } else {
-                Err("usage: breezeway clip push <peer>".into())
-            }
-        }
+        "clip" => match args.get(1).map(String::as_str) {
+            Some("push") if args.len() >= 3 => cmd_clip_push(&cfg, &args[2]),
+            Some("pull") if args.len() >= 4 => cmd_clip_pull(&cfg, &args[2], &args[3]),
+            _ => Err("usage: breezeway clip push <peer> | pull <peer> <id>".into()),
+        },
         "resume" => cmd_resume(&cfg, &args[1..]),
         "mirror" => {
             if args.len() < 2 {
@@ -587,7 +679,21 @@ fn main() {
                 cmd_camera(&cfg, &args[1], enabled)
             }
         }
-        "stdio" => bridge_stdio(&default_socket_path()).map_err(|e| format!("breezeway stdio: {e}")),
+        "bench" => {
+            if args.len() < 2 {
+                Err("usage: breezeway bench <peer> [rounds]".into())
+            } else {
+                let rounds = args
+                    .get(2)
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(5);
+                cmd_bench(&cfg, &args[1], rounds)
+            }
+        }
+        "stdio" => {
+            let once = args.iter().any(|a| a == "--once");
+            bridge_stdio(&default_socket_path(), once).map_err(|e| format!("breezeway stdio: {e}"))
+        }
         other => Err(format!(
             "unknown subcommand: {other} (run `breezeway --help`)"
         )),

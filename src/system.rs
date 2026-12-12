@@ -43,7 +43,21 @@ pub fn is_safe_uri(uri: &str) -> bool {
     ALLOWED_URI_SCHEMES.iter().any(|s| lower.starts_with(s))
 }
 
+pub fn is_android_userspace() -> bool {
+    Path::new("/system/bin/getprop").exists()
+}
+
 pub fn local_hostname() -> String {
+    if is_android_userspace() {
+        if let Ok(out) = Command::new("getprop").arg("ro.product.device").output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+        }
+    }
     if let Ok(h) = fs::read_to_string("/etc/hostname") {
         let s = h.trim();
         if !s.is_empty() {
@@ -61,29 +75,51 @@ pub fn local_hostname() -> String {
     "linux".to_string()
 }
 
-/// Reads battery percentage & charging status from `/sys/class/power_supply/*` (works on
-/// ACPI `BAT*`, Apple Silicon `macsmc-battery`, and mobile fuel gauges).
+/// Reads battery percentage & charging status from `/sys/class/power_supply/*` (ACPI,
+/// Apple Silicon `macsmc-battery`, mobile fuel gauges) with Android `dumpsys battery` fallback.
 pub fn read_battery() -> (Option<i64>, Option<bool>) {
-    let Ok(entries) = fs::read_dir("/sys/class/power_supply") else {
-        return (None, None);
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let kind = fs::read_to_string(path.join("type")).unwrap_or_default();
-        if kind.trim() != "Battery" {
-            continue;
+    if let Ok(entries) = fs::read_dir("/sys/class/power_supply") {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let kind = fs::read_to_string(path.join("type")).unwrap_or_default();
+            if kind.trim() != "Battery" {
+                continue;
+            }
+            let cap = fs::read_to_string(path.join("capacity"))
+                .ok()
+                .and_then(|s| s.trim().parse::<i64>().ok());
+            let status = fs::read_to_string(path.join("status")).unwrap_or_default();
+            let charging = match status.trim() {
+                "Charging" | "Full" => Some(true),
+                "Discharging" | "Not charging" => Some(false),
+                _ => None,
+            };
+            if cap.is_some() {
+                return (cap, charging);
+            }
         }
-        let cap = fs::read_to_string(path.join("capacity"))
-            .ok()
-            .and_then(|s| s.trim().parse::<i64>().ok());
-        let status = fs::read_to_string(path.join("status")).unwrap_or_default();
-        let charging = match status.trim() {
-            "Charging" | "Full" => Some(true),
-            "Discharging" | "Not charging" => Some(false),
-            _ => None,
-        };
-        if cap.is_some() {
-            return (cap, charging);
+    }
+    if is_android_userspace() {
+        if let Ok(out) = Command::new("dumpsys").arg("battery").output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let mut level = None;
+                let mut powered = false;
+                for line in text.lines() {
+                    let l = line.trim();
+                    if let Some(v) = l.strip_prefix("level:") {
+                        level = v.trim().parse::<i64>().ok();
+                    } else if l == "AC powered: true"
+                        || l == "USB powered: true"
+                        || l == "Wireless powered: true"
+                    {
+                        powered = true;
+                    }
+                }
+                if level.is_some() {
+                    return (level, Some(powered));
+                }
+            }
         }
     }
     (None, None)
@@ -93,7 +129,8 @@ pub fn detect_role(cfg: &BreezewayConfig) -> DeviceRole {
     if let Some(r) = cfg.role {
         return r;
     }
-    if Path::new("/usr/bin/omamobile-shell").exists()
+    if is_android_userspace()
+        || Path::new("/usr/bin/omamobile-shell").exists()
         || Path::new("/usr/bin/omamobile-mirror").exists()
         || Path::new("/usr/local/bin/andy-session").exists()
     {
@@ -121,16 +158,16 @@ pub fn command_exists(name: &str) -> bool {
 
 pub fn detect_capabilities(cfg: &BreezewayConfig) -> Vec<String> {
     let mut caps = Vec::new();
-    if cfg.clipboard && command_exists("wl-paste") && command_exists("wl-copy") {
+    if cfg.clipboard && ((command_exists("wl-paste") && command_exists("wl-copy")) || is_android_userspace()) {
         caps.push("clipboard".into());
     }
-    if cfg.notifications && command_exists("notify-send") {
+    if cfg.notifications && (command_exists("notify-send") || is_android_userspace()) {
         caps.push("notifications".into());
     }
     if command_exists("tailscale") {
         caps.push("taildrop".into());
     }
-    if command_exists("xdg-open") {
+    if command_exists("xdg-open") || is_android_userspace() {
         caps.push("open-uri".into());
     }
     if cfg.mirror && command_exists("omamobile-mirror") {
@@ -190,6 +227,10 @@ pub fn wl_read_text() -> Result<String, String> {
 }
 
 pub fn wl_write_text(text: &str) -> Result<(), String> {
+    if !command_exists("wl-copy") {
+        // In headless/Android shell mode, keep payload cached in daemon without failing.
+        return Ok(());
+    }
     let mut child = Command::new("wl-copy")
         .stdin(Stdio::piped())
         .spawn()
@@ -207,32 +248,70 @@ pub fn wl_write_text(text: &str) -> Result<(), String> {
 }
 
 pub fn send_notification(app: &str, summary: &str, body: &str) -> Result<(), String> {
-    let mut cmd = Command::new("notify-send");
-    cmd.args(["--app-name", app, summary]);
-    if !body.is_empty() {
-        cmd.arg(body);
+    if command_exists("notify-send") {
+        let mut cmd = Command::new("notify-send");
+        cmd.args(["--app-name", app, summary]);
+        if !body.is_empty() {
+            cmd.arg(body);
+        }
+        let status = cmd
+            .status()
+            .map_err(|e| format!("run notify-send: {e}"))?;
+        if !status.success() {
+            return Err(format!("notify-send exited with {status}"));
+        }
+        return Ok(());
     }
-    let status = cmd
-        .status()
-        .map_err(|e| format!("run notify-send: {e}"))?;
-    if !status.success() {
-        return Err(format!("notify-send exited with {status}"));
+    if is_android_userspace() {
+        let msg = if body.is_empty() { summary } else { body };
+        let status = Command::new("cmd")
+            .args([
+                "notification",
+                "post",
+                "-S",
+                "bigtext",
+                "-t",
+                summary,
+                "breezeway",
+                msg,
+            ])
+            .status()
+            .map_err(|e| format!("run cmd notification post: {e}"))?;
+        if !status.success() {
+            return Err(format!("cmd notification post exited with {status}"));
+        }
+        return Ok(());
     }
-    Ok(())
+    Err("no notification backend available".into())
 }
 
 pub fn open_uri(uri: &str) -> Result<(), String> {
     if !is_safe_uri(uri) {
         return Err(format!("unsupported or unsafe URI: {uri}"));
     }
-    Command::new("xdg-open")
-        .arg(uri)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("spawn xdg-open: {e}"))?;
-    Ok(())
+    if command_exists("xdg-open") {
+        Command::new("xdg-open")
+            .arg(uri)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("spawn xdg-open: {e}"))?;
+        return Ok(());
+    }
+    if is_android_userspace() {
+        let status = Command::new("am")
+            .args(["start", "-a", "android.intent.action.VIEW", "-d", uri])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| format!("run am start: {e}"))?;
+        if !status.success() {
+            return Err(format!("am start exited with {status}"));
+        }
+        return Ok(());
+    }
+    Err("no URI opener available".into())
 }
 
 pub fn toggle_mirror(enabled: bool) -> Result<Option<String>, String> {

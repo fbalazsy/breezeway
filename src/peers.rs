@@ -2,14 +2,22 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::process::Command;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PeerTransport {
+    Tailscale,
+    UsbAdb,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TailscalePeer {
+pub struct DiscoveredPeer {
     pub hostname: String,
     pub dns_name: String,
-    pub ip: String,
+    pub address: String,
     pub os: String,
     pub online: bool,
     pub is_self: bool,
+    pub transport: PeerTransport,
 }
 
 #[derive(Debug, Deserialize)]
@@ -36,7 +44,7 @@ struct TsNode {
     online: Option<bool>,
 }
 
-fn node_to_peer(node: TsNode, is_self: bool) -> Option<TailscalePeer> {
+fn node_to_peer(node: TsNode, is_self: bool) -> Option<DiscoveredPeer> {
     let hostname = node.hostname?.trim().to_string();
     if hostname.is_empty() {
         return None;
@@ -46,14 +54,14 @@ fn node_to_peer(node: TsNode, is_self: bool) -> Option<TailscalePeer> {
         .unwrap_or_default()
         .trim_end_matches('.')
         .to_string();
-    let ip = node
+    let address = node
         .tailscale_ips
         .and_then(|ips| ips.into_iter().next())
         .unwrap_or_default();
-    Some(TailscalePeer {
+    Some(DiscoveredPeer {
         hostname,
         dns_name,
-        ip,
+        address,
         os: node.os.unwrap_or_else(|| "unknown".into()),
         online: if is_self {
             true
@@ -61,10 +69,11 @@ fn node_to_peer(node: TsNode, is_self: bool) -> Option<TailscalePeer> {
             node.online.unwrap_or(false)
         },
         is_self,
+        transport: PeerTransport::Tailscale,
     })
 }
 
-pub fn parse_tailscale_status_json(raw: &str) -> Result<Vec<TailscalePeer>, String> {
+pub fn parse_tailscale_status_json(raw: &str) -> Result<Vec<DiscoveredPeer>, String> {
     let parsed: TsStatus =
         serde_json::from_str(raw).map_err(|e| format!("parse tailscale status: {e}"))?;
     if parsed.backend_state.as_deref() == Some("Stopped") {
@@ -87,7 +96,40 @@ pub fn parse_tailscale_status_json(raw: &str) -> Result<Vec<TailscalePeer>, Stri
     Ok(out)
 }
 
-pub fn discover_tailscale_peers() -> Result<Vec<TailscalePeer>, String> {
+pub fn parse_adb_devices_output(raw: &str) -> Vec<DiscoveredPeer> {
+    let mut out = Vec::new();
+    for line in raw.lines().skip(1) {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 2 || parts[1] != "device" {
+            continue;
+        }
+        let serial = parts[0];
+        let mut device_name = None;
+        let mut model = None;
+        for token in &parts[2..] {
+            if let Some(v) = token.strip_prefix("device:") {
+                device_name = Some(v.to_string());
+            } else if let Some(v) = token.strip_prefix("model:") {
+                model = Some(v.to_string());
+            }
+        }
+        let hostname = device_name
+            .or(model)
+            .unwrap_or_else(|| serial.to_string());
+        out.push(DiscoveredPeer {
+            hostname,
+            dns_name: format!("adb:{serial}"),
+            address: format!("usb:{serial}"),
+            os: "phone-usb".into(),
+            online: true,
+            is_self: false,
+            transport: PeerTransport::UsbAdb,
+        });
+    }
+    out
+}
+
+pub fn discover_tailscale_peers() -> Result<Vec<DiscoveredPeer>, String> {
     let output = Command::new("tailscale")
         .args(["status", "--json"])
         .output()
@@ -100,18 +142,59 @@ pub fn discover_tailscale_peers() -> Result<Vec<TailscalePeer>, String> {
     parse_tailscale_status_json(&raw)
 }
 
-/// Resolves a user-supplied peer name (hostname, MagicDNS name, or IP) to its SSH target.
-pub fn resolve_peer_target(query: &str, peers: &[TailscalePeer]) -> String {
-    for p in peers {
+pub fn discover_adb_peers() -> Vec<DiscoveredPeer> {
+    let Ok(output) = Command::new("adb").args(["devices", "-l"]).output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    parse_adb_devices_output(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Discovers both Tailscale peers and USB-attached ADB phones.
+pub fn discover_all_peers() -> Vec<DiscoveredPeer> {
+    let mut peers = discover_tailscale_peers().unwrap_or_default();
+    peers.extend(discover_adb_peers());
+    peers
+}
+
+/// Resolves a user-supplied peer query (`hostname`, MagicDNS, IP, `adb:<serial>`, or `adb`)
+/// to its transport target string (`adb:<serial>` or SSH host).
+pub fn resolve_peer_target(query: &str, peers: &[DiscoveredPeer]) -> String {
+    if query.starts_with("adb:") {
+        return query.to_string();
+    }
+    if query.eq_ignore_ascii_case("adb") || query.eq_ignore_ascii_case("usb") {
+        if let Some(p) = peers.iter().find(|p| p.transport == PeerTransport::UsbAdb) {
+            return p.dns_name.clone();
+        }
+    }
+    // Prefer online USB/Tailscale match by hostname, dns_name, or address.
+    for p in peers.iter().filter(|p| p.online) {
         if p.hostname.eq_ignore_ascii_case(query)
             || p.dns_name.eq_ignore_ascii_case(query)
-            || p.ip == query
+            || p.address.eq_ignore_ascii_case(query)
         {
             if !p.dns_name.is_empty() {
                 return p.dns_name.clone();
             }
-            if !p.ip.is_empty() {
-                return p.ip.clone();
+            if !p.address.is_empty() {
+                return p.address.clone();
+            }
+            return p.hostname.clone();
+        }
+    }
+    for p in peers {
+        if p.hostname.eq_ignore_ascii_case(query)
+            || p.dns_name.eq_ignore_ascii_case(query)
+            || p.address.eq_ignore_ascii_case(query)
+        {
+            if !p.dns_name.is_empty() {
+                return p.dns_name.clone();
+            }
+            if !p.address.is_empty() {
+                return p.address.clone();
             }
             return p.hostname.clone();
         }
