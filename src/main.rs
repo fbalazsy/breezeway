@@ -578,6 +578,39 @@ fn cmd_resume(cfg: &BreezewayConfig, args: &[String]) -> Result<(), String> {
 fn cmd_mirror(cfg: &BreezewayConfig, peer_query: &str, enabled: bool) -> Result<(), String> {
     let peers = discover_all_peers();
     let target = resolve_peer_target(peer_query, &peers);
+
+    // USB/Android peers (`adb:<serial>`): native zero-latency mirroring via stock `scrcpy`.
+    if let Some(serial) = target.strip_prefix("adb:") {
+        if !enabled {
+            let _ = Command::new("pkill")
+                .args(["-f", &format!("scrcpy.*{serial}")])
+                .status();
+            println!("Phone screen mirror stopped for {peer_query}");
+            return Ok(());
+        }
+        if !system::command_exists("scrcpy") {
+            return Err("scrcpy not found in PATH (install with: sudo pacman -S scrcpy)".into());
+        }
+        let mut cmd = Command::new("scrcpy");
+        if !serial.is_empty() {
+            cmd.args(["-s", serial]);
+        }
+        cmd.args([
+            "--window-title",
+            &format!("Breezeway · {peer_query}"),
+            "--max-fps",
+            "60",
+            "--no-audio",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("spawn scrcpy: {e}"))?;
+        println!("Phone screen mirror launched for {peer_query} via scrcpy");
+        return Ok(());
+    }
+
     let resp = call_peer(
         &target,
         cfg,
